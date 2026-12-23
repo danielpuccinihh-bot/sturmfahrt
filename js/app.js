@@ -10,7 +10,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const params = new URLSearchParams(location.search), DEMO = params.has('demo');
 const store = new Store(DEMO ? 'demo' : CFG.API ? 'api' : 'local');
 const PK = DEMO ? 'sf-demo-' : 'sf-';
-const pref = Object.assign({ steer: 'tilt', sens: 1, mute: false, taught: false }, local.get(PK + 'pref', {}));
+const pref = Object.assign({ steer: 'tilt', sens: 1, mute: false, taught: false, how: false, gold: true }, local.get(PK + 'pref', {}));
 const savePref = () => local.set(PK + 'pref', pref);
 let me = DEMO ? 'Du' : local.get(PK + 'me', null);
 let S, today = 0, gfx, scene = null, view = 'home', worldNote = '', busy = false;
@@ -101,7 +101,7 @@ class Race {
     this.lead = this.ghosts.slice().sort((a, b) => a.time - b.time)[0]; this.best = K.dayRanking(S, day)[0]?.run.time;
     const thumb = pref.steer === 'touch' || !input.tiltOk; this.teach = !pref.taught;
     ui.innerHTML = ''; hud.hidden = false;
-    hud.innerHTML = `<div class="prog">${this.ghosts.map(g => `<i style="background:${esc(player(g.user).color)}"></i>`).join('')}<i class="me" style="background:${esc(player(me).color)}"></i></div><div class="time">0:00.0</div><div class="gap"></div><div class="spd"><b>0</b><small>km/h</small></div><div class="pop"></div><div class="teach" ${this.teach ? '' : 'hidden'}></div><div class="count"></div>${thumb ? '<div class="zones"><span>Hier wischen: lenken</span><span>Hier halten: eintauchen</span></div>' : ''}<div class="stick" hidden><i></i></div><button data-a="pause" aria-label="Pause">II</button>`;
+    hud.innerHTML = `<div class="prog">${this.ghosts.map(g => `<i style="background:${esc(player(g.user).color)}"></i>`).join('')}<i class="me" style="background:${esc(player(me).color)}"></i></div><div class="time">0:00.0</div><div class="gap"></div><div class="spd"><b>0</b><small>km/h</small></div><div class="pop"></div><div class="teach" ${this.teach ? '' : 'hidden'}></div><div class="count"></div>${thumb ? '<div class="zones"><span>Hier wischen: lenken</span><span>Hier drücken</span></div>' : ''}<div class="stick" hidden><i></i></div><button data-a="pause" aria-label="Pause">II</button>`;
     this.el = Object.fromEntries(['time', 'gap', 'pop', 'teach', 'count', 'stick', 'zones'].map(c => [c, hud.querySelector('.' + c)])); this.el.spd = hud.querySelector('.spd b'); this.dots = [...hud.querySelectorAll('.prog i')];
     audio.horn(false);
   }
@@ -109,6 +109,7 @@ class Race {
   pop(big, small, long) { const p = this.el.pop; p.innerHTML = esc(big) + (small ? `<small>${esc(small)}</small>` : ''); p.classList.remove('go'); p.classList.toggle('long', !!long); void p.offsetWidth; p.classList.add('go'); }
   frame(dt) {
     if (this.paused) dt = 0;
+    if (this.teach && !this.ranked && this.pre >= 0 && !this.over && this.st.t < 25) dt *= 0.65; // erste Wellen in Zeitlupe
     const st = this.st;
     if (this.pre < 0) {
       this.pre += dt; const n = Math.ceil(-this.pre); if (n !== this.lastCount && n <= 3) { this.lastCount = n; this.el.count.textContent = n > 0 ? n : ''; n > 0 ? audio.tone(330, 330, 0.15, 0.2) : audio.horn(true); }
@@ -127,8 +128,8 @@ class Race {
     if (this.el.zones && st.t > 6) this.el.zones.hidden = true;
     if (input.stick) { const s = input.stick; this.el.stick.hidden = false; this.el.stick.style.left = s.x0 + 'px'; this.el.stick.style.top = s.y0 + 'px'; this.el.stick.firstChild.style.transform = `translateX(${input.steer * 40}px)`; } else this.el.stick.hidden = true;
     if (this.teach) {
-      const w = K.wave(this.course.waves, st.x, st.s + st.v * 0.1, st.t + 0.1), dn = w.hs < -0.03, key = dn + '|' + (st.t < 26);
-      if (st.t > 40) { this.el.teach.hidden = true; this.teach = false; } else if (key !== this.tk) { this.tk = key; this.el.teach.classList.toggle('dn', dn); this.el.teach.innerHTML = dn ? '<b>Halten!</b><small>Bergab eintauchen gibt Schwung</small>' : '<b>Loslassen</b><small>Bergauf frei laufen und abheben</small>'; }
+      const w = K.wave(this.course.waves, st.x, st.s + st.v * 0.1, st.t + 0.1), dn = w.hs < -0.03, ok = dn === input.press, key = dn + '|' + ok;
+      if (this.ranked && st.t > 40) { this.el.teach.hidden = true; this.teach = false; } else if (key !== this.tk) { this.tk = key; this.el.teach.className = 'teach ' + (dn ? 'dn' : 'up') + (ok ? ' ok' : ''); this.el.teach.innerHTML = `<i></i><b>${dn ? 'Finger drauf' : 'Finger weg'}</b><small>${ok ? 'Genau so' : dn ? 'Gold unterm Schiff: jetzt drücken' : 'Kein Gold: loslassen, sonst bremst du'}</small>`; }
     }
   }
   draw(p, t, dt) {
@@ -136,7 +137,7 @@ class Race {
     this.ghosts.forEach((g, i) => { K.sampleTrack(g.tr, Math.max(0, t), this.course.waves, g.p); g.ship.pose(g.p, dt, t); const near = Math.hypot(g.p.s - p.s, g.p.x - p.x); g.ship.mats.forEach(m => { m.opacity = Math.min(0.5, 0.06 + near * 0.03); }); g.ship.label.material.opacity = Math.max(0, Math.min(1, (near - 7) / 8)); this.dots[i].style.left = Math.min(100, g.p.s / this.course.len * 100) + '%'; });
     this.dots[this.dots.length - 1].style.left = Math.min(100, p.s / this.course.len * 100) + '%';
     if (dt && !p.air && p.v > 24 && Math.random() < dt * p.v) gfx.splash({ ...p, s: p.s + 3 }, 2.6, 2);
-    gfx.frame(p, t, dt); audio.amb(p.v, this.world.weather.wind / 90, p.air);
+    gfx.guide = pref.gold ? 1 : 0; gfx.frame(p, t, dt); gfx.guide = 0; audio.amb(p.v, this.world.weather.wind / 90, p.air);
   }
   events() {
     const st = this.st, buzz = v => { try { navigator.vibrate?.(v); } catch { /* egal */ } };
@@ -296,6 +297,13 @@ const pages = {
     ${sel.found ? `<div class="list">${sel.found.map((p, i) => li(p, i, sel.foundW?.[i], 'found')).join('') || '<p class="dim">Nichts gefunden.</p>'}</div>` : ''}
     <h3>Seegebiete nach Wind</h3><div class="list">${PLACES.map((p, i) => [p, i, sel.places?.[i]]).sort((a, b) => (b[2]?.wind ?? 0) - (a[2]?.wind ?? 0)).map(([p, i, w]) => li(p, i, w, 'place')).join('')}</div><div class="stack"><button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
   },
+  how() {
+    const n = sel.next;
+    return `<main class="page"><h2>Gold: drücken. Sonst: loslassen.</h2><div class="how"><canvas></canvas></div>
+    <p>Dein Finger macht das Schiff schwer. Schwer saust es den Wellenberg <b>hinunter</b>, kommt aber kaum wieder <b>hinauf</b>. Deshalb nur drücken, wo das Wasser golden ist.</p>
+    <p>${pref.steer === 'tilt' ? 'Zum Lenken kippst du das Handy nach links oder rechts.' : 'Zum Lenken wischst du mit dem linken Daumen, gedrückt wird mit dem rechten.'}</p>
+    <div class="stack">${n === 'race' ? '<button class="btn main" data-a="howgo" data-v="practice">Erst mal üben<small>kostet keinen Versuch</small></button><button class="btn" data-a="howgo" data-v="race">Direkt ins Tagesrennen</button>' : '<button class="btn main" data-a="howgo" data-v="practice">Ausprobieren<small>die ersten Wellen in Zeitlupe</small></button>'}<button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
+  },
   more() {
     return `<main class="page"><h2>Mehr</h2>${store.mode === 'local' ? '<p class="warn">Noch keine Google-Tabelle verbunden. Ergebnisse bleiben auf diesem Handy.</p>' : store.mode === 'demo' ? '<p class="warn">Das ist die Demo mit erfundener Crew. Nichts wird gespeichert.</p>' : ''}
     <div class="list"><button class="li" data-a="ship">${sail(me)}<div><b>${esc(me)}</b><span class="dim sm">Segel ändern</span></div></button></div>
@@ -303,7 +311,7 @@ const pages = {
     ${pref.steer === 'tilt' ? `<label class="l">Empfindlichkeit</label><div class="row">${[[0.7, 'ruhig'], [1, 'normal'], [1.5, 'flott']].map(([v, n]) => `<button class="chip ${pref.sens === v ? 'on' : ''}" data-a="sens" data-v="${v}">${n}</button>`).join('')}</div>` : ''}
     <div class="stack"><button class="btn" data-a="mute">Ton ${pref.mute ? 'einschalten' : 'ausschalten'}</button><button class="btn" data-a="practice">Übungsfahrt</button></div>
     <h3>Erster Urlaubstag</h3><p class="dim sm">Gilt für alle. Das Spiel läuft ab dann ${CFG.DAYS} Tage, ein neuer Tag beginnt um ${CFG.DAY_STARTS_AT} Uhr.</p>${CFG.START && !DEMO ? `<p>${CFG.START.split('-').reverse().join('.')}</p>` : today >= 1 && S.runs.length ? `<p style="margin-top:6px">${S.start.split('-').reverse().join('.')} (steht fest, das Rennen läuft)</p>` : `<div class="row" style="margin-top:10px"><input type="date" class="field" id="sd" value="${esc(S.start || '')}"><button class="btn" data-a="savestart" style="flex:0 0 120px">Festlegen</button></div>`}
-    <h3>So geht es</h3><p>Halten taucht das Schiff ein: Bergab gibt das Schwung, bergauf bremst es. Vor dem Wellenkamm loslassen, dann hebst du ab. Landest du auf der abfallenden Seite, ist es perfekt und du wirst schneller.</p><p>Wind und Wellen sind für alle den ganzen Tag gleich. Himmel und Licht zeigen, wie es am Ort gerade wirklich aussieht.</p>
+    <h3>So geht es</h3><p>Ist das Wasser unter deinem Schiff golden, drück mit dem Finger aufs Display. Ist es nicht golden, nimm ihn weg. Mehr musst du für den Anfang nicht wissen.</p><p>Warum das hilft: Drücken macht dein Schiff schwer. Schwer rollt es schneller den Wellenberg hinunter, kommt aber schlechter den nächsten hinauf. Mit genug Schwung springst du oben ab.</p><div class="stack"><button class="btn" data-a="go" data-v="how">Animation ansehen</button><button class="btn" data-a="gold">Goldene Wellen ${pref.gold ? 'ausschalten' : 'einschalten'}</button></div><p style="margin-top:14px">Goldene Ringe geben Rückenwind, um Felsen fährst du herum oder springst darüber.</p><p>Wind und Wellen sind für alle den ganzen Tag gleich. Himmel und Licht zeigen, wie es am Ort gerade wirklich aussieht.</p>
     <p>Punkte nach Tagesplatz: ${CFG.POINTS.join(', ')}. Jedes Opfer deiner Falle bringt ${CFG.TRAP_POINT} Punkt, höchstens ${CFG.TRAP_MAX} am Tag. Im Finale zählt alles doppelt. Wer nicht fährt, bekommt keine Punkte.</p>
     <p class="dim sm" style="margin-top:20px">Wetterdaten: Open-Meteo.com (CC BY 4.0) · 3D: three.js</p>${store.mode !== 'demo' ? '<div class="stack"><button class="btn" data-a="demo">Demo mit erfundener Crew ansehen</button></div>' : '<div class="stack"><button class="btn" data-a="undemo">Demo verlassen</button></div>'}</main>${nav('more')}`;
   },
@@ -314,7 +322,7 @@ function show(v, arg) {
   view = v; if (arg !== undefined) lastArg = arg; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
   ui.innerHTML = pages[v](arg ?? lastArg); hud.hidden = true;
   if (same && y) ui.querySelector('.page').scrollTop = y;
-  if (v === 'trap') drawMap(); if (v === 'wish' && !sel.places) loadWish();
+  if (v === 'trap') drawMap(); if (v === 'how') howAnim(); if (v === 'wish' && !sel.places) loadWish();
   if (v !== 'result' && !(scene instanceof Idle)) toHarbor(); else if (v === 'home') toHarbor();
 }
 let harborKey;
@@ -331,6 +339,27 @@ async function loadWish() {
   const date = new Date(Date.parse(K.dateKey()) + 864e5).toISOString().slice(0, 10);
   try { sel.places = await forecast(PLACES, date); } catch { sel.wxFail = true; }
   if (view === 'wish') show('wish');
+}
+
+/* Erklärung: Seitenansicht mit derselben Physik wie im Rennen */
+function howAnim() {
+  const c = ui.querySelector('.how canvas'), W = c.parentNode.clientWidth, H = 300, D = Math.min(devicePixelRatio || 1, 2), g = c.getContext('2d'); c.width = W * D; c.height = H * D; c.style.height = H + 'px';
+  const course = { ...K.makeCourse({ weather: { wind: 25, wave: 1.6, period: 7 }, traps: [] }, 'lehre', 1), obs: [], boosts: [], len: 1e9 }; course.waves = course.waves.slice(0, 1);
+  const st = K.newState(course), sx = W / 95, sy = 9, Y = h => 150 - h * sy, S0 = 30; let last = performance.now(), acc = 0, down = false;
+  const hs = s => K.wave(course.waves, 0, s, st.t).hs;
+  const loop = now => {
+    if (!c.isConnected) return; requestAnimationFrame(loop);
+    acc += Math.min(0.1, (now - last) / 1000) * 0.6; last = now;
+    while (acc > K.DT) { acc -= K.DT; down = hs(st.s) < -0.03; K.step(st, { steer: 0, press: down }, course); st.ev.length = 0; }
+    g.setTransform(D, 0, 0, D, 0, 0); const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#2b6a94'); sky.addColorStop(1, '#a9d3e2'); g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    const s0 = st.s - S0, P = []; for (let x = 0; x <= W + 4; x += 4) { const s = s0 + x / sx, w = K.wave(course.waves, 0, s, st.t); P.push([x, Y(w.h), w.hs < -0.03]); }
+    g.fillStyle = '#0f5f73'; g.beginPath(); g.moveTo(0, H); for (const p of P) g.lineTo(p[0], p[1]); g.lineTo(W, H); g.fill();
+    for (let i = 1; i < P.length; i++) { g.strokeStyle = P[i][2] ? '#ffc83d' : '#d9f1f5'; g.lineWidth = P[i][2] ? 11 : 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(P[i - 1][0], P[i - 1][1]); g.lineTo(P[i][0], P[i][1]); g.stroke(); }
+    const w = K.wave(course.waves, 0, st.s, st.t), a = Math.atan((st.air ? st.vy / st.v : w.hs) * -sy / sx);
+    g.save(); g.translate(S0 * sx, Y(st.y) - 6); g.rotate(a); g.fillStyle = '#6b4122'; g.beginPath(); g.moveTo(-28, -10); g.quadraticCurveTo(-20, 9, 0, 9); g.quadraticCurveTo(20, 9, 30, -22); g.quadraticCurveTo(20, -5, 0, -5); g.quadraticCurveTo(-18, -5, -28, -10); g.fill(); g.fillStyle = '#3c2412'; g.fillRect(-1.5, -48, 3, 44); g.fillStyle = player(me).color; g.beginPath(); g.moveTo(-15, -46); g.lineTo(13, -46); g.quadraticCurveTo(22, -28, 13, -12); g.lineTo(-15, -12); g.quadraticCurveTo(-6, -28, -15, -46); g.fill(); g.restore();
+    const fx = W - 58, fy = H - 46; g.fillStyle = down ? '#ffc83d' : 'rgba(5,22,33,.55)'; g.strokeStyle = down ? '#fff' : 'rgba(255,255,255,.6)'; g.lineWidth = 3; g.beginPath(); g.arc(fx, fy, down ? 27 : 32, 0, 7); g.fill(); g.stroke(); g.font = '30px "Apple Color Emoji","Noto Color Emoji","Segoe UI Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('👆', fx, fy + (down ? 3 : -5));
+    g.font = '800 27px "Avenir Next Condensed","Roboto Condensed","Arial Narrow",system-ui,sans-serif'; g.textAlign = 'right'; g.fillStyle = down ? '#ffc83d' : '#fff'; g.fillText(down ? 'Finger drauf' : 'Finger weg', fx - 44, fy);
+  }; requestAnimationFrame(loop);
 }
 
 /* Karte der morgigen Strecke zum Fallenlegen */
@@ -360,9 +389,11 @@ function drawMap() {
 /* ---------- Aktionen ---------- */
 const act = {
   noop() {},
+  howgo(v) { pref.how = true; savePref(); act[v](); },
+  gold() { pref.gold = !pref.gold; savePref(); show('more'); },
   go(v) { sel.day = 0; sel.trap = null; sel.mapY = undefined; show(v); if (v === 'home' && store.mode === 'api') reload(); },
-  async race() { if (act.lock) return; act.lock = true; try { refresh(); if (!S.worlds[today]) return afterSync(); await startRace(true); } finally { act.lock = false; } },
-  async practice() { if (act.lock) return; act.lock = true; try { await startRace(false); } finally { act.lock = false; } },
+  async race() { if (act.lock) return; act.lock = true; try { refresh(); if (!S.worlds[today]) return afterSync(); if (!pref.how) { sel.next = 'race'; return show('how'); } await startRace(true); } finally { act.lock = false; } },
+  async practice() { if (act.lock) return; act.lock = true; try { if (!pref.how) { sel.next = 'practice'; return show('how'); } await startRace(false); } finally { act.lock = false; } },
   pause() { scene.pause?.(); },
   resume() { ui.innerHTML = ''; scene.paused = false; },
   quit() { hud.hidden = true; scene = null; harborKey = ''; show('home'); },

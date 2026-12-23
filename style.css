@@ -107,3 +107,11 @@ label.l{display:block;font-weight:650;margin:18px 0 6px}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 @media (prefers-reduced-motion:reduce){#hud .pop.go{animation-name:fade}@keyframes fade{0%,80%{opacity:1}100%{opacity:0}}}
 @media (orientation:landscape) and (max-height:520px){.top h1{font-size:32px}.top{padding-bottom:20px}.crew{display:none}.dock{padding-top:10px}.task{min-height:48px;padding:6px 12px}}
+/* Steuerungshilfe */
+.how{border-radius:12px;overflow:hidden;margin:14px 0}.how canvas{display:block;width:100%}
+#hud .teach{bottom:calc(var(--b) + 64px)}
+#hud .teach i{display:block;width:58px;height:58px;margin:0 auto 6px;border-radius:50%;border:4px solid #fff}
+#hud .teach.dn i{background:var(--gold)}#hud .teach.up i{border-style:dashed;opacity:.8}
+#hud .teach.dn.ok i{transform:scale(.82)}#hud .teach.up:not(.ok) b{color:#ff9d8f}
+#hud:not([hidden])~#toast{bottom:auto;top:calc(var(--t) + 150px)}
+#hud .teach i{width:46px;height:46px}

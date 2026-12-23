@@ -1,5 +1,5 @@
 // Spiel offline verfügbar machen: erst Netz, sonst gespeicherte Fassung. Daten von anderen Servern bleiben unberührt.
-const NAME = 'sturmfahrt-v1';
+const NAME = 'sturmfahrt-v2';
 const FILES = ['./', 'index.html', 'style.css', 'icon.png', 'manifest.webmanifest', 'js/app.js', 'js/core.js', 'js/render.js', 'js/net.js', 'js/audio.js', 'js/config.js', 'lib/three.module.min.js', 'lib/three.core.min.js'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('sturmfahrt-') && n !== NAME).map(n => caches.delete(n)))).then(() => self.clients.claim())));

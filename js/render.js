@@ -158,12 +158,13 @@ const skyMat = () => new THREE.ShaderMaterial({
 });
 const seaMat = () => new THREE.ShaderMaterial({
   uniforms: {},
-  vertexShader: `precision highp float;uniform vec4 uW[${NW}];uniform float uP[${NW}],uT;uniform vec3 uO;uniform float uYaw;varying vec3 vP,vN;varying float vCr;
+  vertexShader: `precision highp float;uniform vec4 uW[${NW}];uniform float uP[${NW}],uT;uniform vec3 uO;uniform float uYaw;varying vec3 vP,vN;varying float vCr,vG;
   void main(){float cy=cos(uYaw),sy=sin(uYaw);vec3 p=vec3(position.x*cy+position.z*sy,0.,position.z*cy-position.x*sy)+uO;float s=-p.z,h=0.,dx=0.,ds=0.;
    float fade=1.-smoothstep(260.,620.,-position.z)*.75;
    for(int i=0;i<${NW};i++){float a=uW[i].x*p.x+uW[i].y*s-uW[i].z*uT+uP[i];float A=uW[i].w*fade;h+=sin(a)*A;float c=cos(a)*A;dx+=c*uW[i].x;ds+=c*uW[i].y;}
+   vG=0.;for(int i=0;i<4;i++){float a=uW[i].x*p.x+uW[i].y*s-uW[i].z*uT+uP[i];vG+=cos(a)*uW[i].w*uW[i].y;}
    p.y=h;vP=p;vN=normalize(vec3(-dx,1.,ds));vCr=h/(uW[0].w*1.25);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-  fragmentShader: `precision highp float;varying vec3 vP,vN;varying float vCr;uniform vec3 uDeep,uLit,uFogC;uniform float uT,uRough,uFogD,uAmb;${SKYFN}
+  fragmentShader: `precision highp float;varying vec3 vP,vN;varying float vCr,vG;uniform vec3 uDeep,uLit,uFogC;uniform float uT,uRough,uFogD,uAmb,uGuide;${SKYFN}
   void main(){vec3 v=cameraPosition-vP;float dist=length(v);v/=dist;
    vec2 q=vP.xz;float det=exp(-dist*.011);
    vec3 nt=texture2D(uN,(q*.55+vec2(uT*.5,uT*.9))/32.).rgb;float n0=nt.r;vec2 ng=(nt.gb-.5)*6.;
@@ -178,6 +179,7 @@ const seaMat = () => new THREE.ShaderMaterial({
    float streak=fbm(vec2(q.x*.22,q.y*.8)+vec2(0.,uT*.25));float bub=fbm(q*1.9+uT*.2);
    float rg=1.-abs(fbm(q*.8+vec2(uT*.12,-uT*.1)+n0*.6)*2.1-1.);float lace=smoothstep(.72,.98,rg)*.8+smoothstep(.5,.75,bub)*.35;float mask=smoothstep(.0,.42,crest-.86+(streak-.47)*1.1+uRough*.2);
    float foam=mask*(lace+mask*.25)+smoothstep(.62,.78,streak)*uRough*.3*lace;
+   float gd=uGuide*smoothstep(-.03,-.075,vG)*smoothstep(33.,30.,abs(vP.x))*exp(-dist*.006);c=mix(c,vec3(1.,.58,.02)*(.6+.45*uAmb)*(.8+.5*n0),gd*.74);
    c=mix(c,vec3(.93,.97,1.)*uAmb,clamp(foam,0.,.9)*(det*.75+.25));
    c+=uFlash*.25;
    c=mix(c,uFogC,1.-exp(-pow(dist*uFogD,1.6)));
@@ -231,7 +233,7 @@ export class World {
     this.scene.fog = new THREE.FogExp2('#88a', 0.004);
     this.sunL = new THREE.DirectionalLight('#fff', 2.4); this.hemi = new THREE.HemisphereLight('#bcd', '#234', 1.6); this.scene.add(this.sunL, this.sunL.target, this.hemi);
     const U = (this.U = {});
-    for (const [k, v] of Object.entries({ uZen: new C3(), uHor: new C3(), uSunC: new C3(), uSunD: new V3(0, 1, 0), uCloud: 0.3, uNight: 0, uTime: 0, uAur: 0, uFlash: 0, uDeep: new C3(), uLit: new C3(), uFogC: new C3(), uT: 0, uRough: 0.3, uFogD: 0.004, uAmb: 1, uYaw: 0, uN: noiseTexture(), uO: new V3(), uW: Array.from({ length: NW }, () => new THREE.Vector4()), uP: new Array(NW).fill(0) })) U[k] = { value: v };
+    for (const [k, v] of Object.entries({ uZen: new C3(), uHor: new C3(), uSunC: new C3(), uSunD: new V3(0, 1, 0), uCloud: 0.3, uNight: 0, uTime: 0, uAur: 0, uFlash: 0, uDeep: new C3(), uLit: new C3(), uFogC: new C3(), uT: 0, uRough: 0.3, uFogD: 0.004, uAmb: 1, uGuide: 0, uYaw: 0, uN: noiseTexture(), uO: new V3(), uW: Array.from({ length: NW }, () => new THREE.Vector4()), uP: new Array(NW).fill(0) })) U[k] = { value: v };
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 24), skyMat()); this.sky.material.uniforms = U; this.sky.frustumCulled = false; this.sky.renderOrder = 10; this.scene.add(this.sky);
     this.sea = new THREE.Mesh(seaGeometry(), seaMat()); this.sea.material.uniforms = U; this.sea.frustumCulled = false; this.scene.add(this.sea);
     this.root = new THREE.Group(); this.scene.add(this.root);
@@ -371,7 +373,7 @@ export class World {
   /* ---------- Bild ---------- */
   // f: Schiff, dem die Kamera folgt (Pose), t: Rennzeit, mode: 'chase' | 'idle' | 'side'
   frame(f, t, dt, mode = 'chase') {
-    this.clock += dt; const U = this.U; U.uTime.value = this.clock; U.uT.value = t;
+    this.clock += dt; const U = this.U; U.uGuide.value = this.guide || 0; U.uTime.value = this.clock; U.uT.value = t;
     const W = {}, c = this.course;
     for (const g of this.root.children) if (g.isGroup) { const d = -g.position.z - f.s; g.visible = d > -60 && d < 620; } for (const a of this.anim) a(t, f.s);
     for (const m of this.boosts) { const b = m.userData, d = b.s - f.s; m.visible = d > -20 && d < 420; if (!m.visible) continue; wave(c.waves, b.x, b.s, t, W); m.position.y = W.h + 1.9; m.rotation.y = Math.sin(t * 1.6) * 0.5; m.scale.setScalar(m.userData.gone && m.userData.gone < t ? 0.001 : 1); }
