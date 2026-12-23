@@ -158,13 +158,13 @@ const skyMat = () => new THREE.ShaderMaterial({
 });
 const seaMat = () => new THREE.ShaderMaterial({
   uniforms: {},
-  vertexShader: `precision highp float;uniform vec4 uW[${NW}];uniform float uP[${NW}],uT;uniform vec3 uO;uniform float uYaw;varying vec3 vP,vN;varying float vCr,vG;
+  vertexShader: `precision highp float;uniform vec4 uW[${NW}];uniform float uP[${NW}],uT;uniform vec3 uO;uniform float uYaw;varying vec3 vP,vN;varying float vCr,vG,vB;
   void main(){float cy=cos(uYaw),sy=sin(uYaw);vec3 p=vec3(position.x*cy+position.z*sy,0.,position.z*cy-position.x*sy)+uO;float s=-p.z,h=0.,dx=0.,ds=0.;
    float fade=1.-smoothstep(260.,620.,-position.z)*.75;
    for(int i=0;i<${NW};i++){float a=uW[i].x*p.x+uW[i].y*s-uW[i].z*uT+uP[i];float A=uW[i].w*fade;h+=sin(a)*A;float c=cos(a)*A;dx+=c*uW[i].x;ds+=c*uW[i].y;}
    vG=0.;for(int i=0;i<4;i++){float a=uW[i].x*p.x+uW[i].y*s-uW[i].z*uT+uP[i];vG+=cos(a)*uW[i].w*uW[i].y;}
-   p.y=h;vP=p;vN=normalize(vec3(-dx,1.,ds));vCr=h/(uW[0].w*1.25);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-  fragmentShader: `precision highp float;varying vec3 vP,vN;varying float vCr,vG;uniform vec3 uDeep,uLit,uFogC;uniform float uT,uRough,uFogD,uAmb,uGuide;${SKYFN}
+   vB=uW[0].x*p.x+uW[0].y*s-uW[0].z*uT+uP[0]-1.5708;p.y=h;vP=p;vN=normalize(vec3(-dx,1.,ds));vCr=h/(uW[0].w*1.25);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+  fragmentShader: `precision highp float;varying vec3 vP,vN;varying float vCr,vG,vB;uniform float uBand;uniform vec3 uDeep,uLit,uFogC;uniform float uT,uRough,uFogD,uAmb,uGuide;${SKYFN}
   void main(){vec3 v=cameraPosition-vP;float dist=length(v);v/=dist;
    vec2 q=vP.xz;float det=exp(-dist*.011);
    vec3 nt=texture2D(uN,(q*.55+vec2(uT*.5,uT*.9))/32.).rgb;float n0=nt.r;vec2 ng=(nt.gb-.5)*6.;
@@ -179,7 +179,9 @@ const seaMat = () => new THREE.ShaderMaterial({
    float streak=fbm(vec2(q.x*.22,q.y*.8)+vec2(0.,uT*.25));float bub=fbm(q*1.9+uT*.2);
    float rg=1.-abs(fbm(q*.8+vec2(uT*.12,-uT*.1)+n0*.6)*2.1-1.);float lace=smoothstep(.72,.98,rg)*.8+smoothstep(.5,.75,bub)*.35;float mask=smoothstep(.0,.42,crest-.86+(streak-.47)*1.1+uRough*.2);
    float foam=mask*(lace+mask*.25)+smoothstep(.62,.78,streak)*uRough*.3*lace;
-   float gd=uGuide*smoothstep(-.03,-.075,vG)*smoothstep(33.,30.,abs(vP.x))*exp(-dist*.006);c=mix(c,vec3(1.,.58,.02)*(.6+.45*uAmb)*(.8+.5*n0),gd*.74);
+   float gd=uGuide*smoothstep(-.03,-.075,vG)*smoothstep(33.,30.,abs(vP.x))*exp(-dist*.006);
+   if(uBand>0.){float e=abs(mod(vB+3.14159,6.28318)-3.14159);float rd=uGuide*(1.-smoothstep(uBand*.8,uBand*1.1,e))*smoothstep(33.,30.,abs(vP.x))*exp(-dist*.0035);c=mix(c,vec3(1.,.07,.04)*(.65+.45*uAmb)*(.85+.4*n0),rd*.62);gd=0.;}
+   c=mix(c,vec3(1.,.58,.02)*(.6+.45*uAmb)*(.8+.5*n0),gd*.74);
    c=mix(c,vec3(.93,.97,1.)*uAmb,clamp(foam,0.,.9)*(det*.75+.25));
    c+=uFlash*.25;
    c=mix(c,uFogC,1.-exp(-pow(dist*uFogD,1.6)));
@@ -233,12 +235,12 @@ export class World {
     this.scene.fog = new THREE.FogExp2('#88a', 0.004);
     this.sunL = new THREE.DirectionalLight('#fff', 2.4); this.hemi = new THREE.HemisphereLight('#bcd', '#234', 1.6); this.scene.add(this.sunL, this.sunL.target, this.hemi);
     const U = (this.U = {});
-    for (const [k, v] of Object.entries({ uZen: new C3(), uHor: new C3(), uSunC: new C3(), uSunD: new V3(0, 1, 0), uCloud: 0.3, uNight: 0, uTime: 0, uAur: 0, uFlash: 0, uDeep: new C3(), uLit: new C3(), uFogC: new C3(), uT: 0, uRough: 0.3, uFogD: 0.004, uAmb: 1, uGuide: 0, uYaw: 0, uN: noiseTexture(), uO: new V3(), uW: Array.from({ length: NW }, () => new THREE.Vector4()), uP: new Array(NW).fill(0) })) U[k] = { value: v };
+    for (const [k, v] of Object.entries({ uZen: new C3(), uHor: new C3(), uSunC: new C3(), uSunD: new V3(0, 1, 0), uCloud: 0.3, uNight: 0, uTime: 0, uAur: 0, uFlash: 0, uDeep: new C3(), uLit: new C3(), uFogC: new C3(), uT: 0, uRough: 0.3, uFogD: 0.004, uAmb: 1, uGuide: 0, uBand: 0, uYaw: 0, uN: noiseTexture(), uO: new V3(), uW: Array.from({ length: NW }, () => new THREE.Vector4()), uP: new Array(NW).fill(0) })) U[k] = { value: v };
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 24), skyMat()); this.sky.material.uniforms = U; this.sky.frustumCulled = false; this.sky.renderOrder = 10; this.scene.add(this.sky);
     this.sea = new THREE.Mesh(seaGeometry(), seaMat()); this.sea.material.uniforms = U; this.sea.frustumCulled = false; this.scene.add(this.sea);
     this.root = new THREE.Group(); this.scene.add(this.root);
     this.ships = new THREE.Group(); this.scene.add(this.ships);
-    this.initSpray(); this.initRain(); this.initWake();
+    this.initSpray(); this.initStreaks(); this.initRain(); this.initWake();
     this.camP = new V3(0, 8, 14); this.camL = new V3(); this.shake = 0; this.clock = 0; this.flashT = 4; this.fps = 60; this.slow = 0;
     addEventListener('resize', () => this.resize()); this.resize();
   }
@@ -352,6 +354,17 @@ export class World {
   splash(p, power, n) {
     for (let i = 0; i < n; i++) { const k = this.si++ % this.sn, a = Math.random() * 6.283, q = power * (0.3 + Math.random()); this.sp.set([p.x + Math.cos(a) * 1.6, p.y + 0.4, -p.s + Math.sin(a) * 3 - 1], k * 3); this.sv.set([Math.cos(a) * q * 0.8, q * (0.6 + Math.random() * 0.7), -p.v * 0.75 + Math.sin(a) * q * 0.6], k * 3); this.sl[k] = 0.5 + Math.random() * 0.6; }
   }
+  // Fahrtwind-Striche, erst ab höherem Rausch zu sehen
+  initStreaks() {
+    const n = (this.kn = 70), g = new THREE.BufferGeometry(); this.ka = new Float32Array(n * 6); this.kb = Array.from({ length: n }, () => ({ a: Math.random() * 6.283, r: 7 + Math.random() * 13, z: Math.random() }));
+    g.setAttribute('position', new THREE.BufferAttribute(this.ka, 3)); this.streaks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, depthWrite: false, opacity: 0, fog: false })); this.streaks.frustumCulled = false; this.streaks.visible = false; this.scene.add(this.streaks);
+  }
+  updStreaks(rush, v, dt) {
+    const o = clamp((rush - 0.8) / 2.2, 0, 1); this.streaks.visible = o > 0; if (!o) return;
+    this.streaks.material.opacity = o * 0.42; const cp = this.cam.position, L = 3 + o * 9;
+    this.kb.forEach((b, i) => { b.z += dt * v / 80; if (b.z > 1) { b.z %= 1; b.a = Math.random() * 6.283; } const x = cp.x + Math.cos(b.a) * b.r, y = cp.y + Math.sin(b.a) * b.r * 0.9, z = cp.z - 75 + b.z * 80; this.ka.set([x, y, z, x, y, z - L], i * 6); });
+    this.streaks.geometry.attributes.position.needsUpdate = true;
+  }
   initRain() {
     const n = (this.rn = 420), g = new THREE.BufferGeometry(); this.ra = new Float32Array(n * 6); this.rb = new Float32Array(n * 3); for (let i = 0; i < n * 3; i++) this.rb[i] = Math.random();
     g.setAttribute('position', new THREE.BufferAttribute(this.ra, 3)); this.rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ transparent: true, depthWrite: false })); this.rain.frustumCulled = false; this.scene.add(this.rain);
@@ -373,7 +386,7 @@ export class World {
   /* ---------- Bild ---------- */
   // f: Schiff, dem die Kamera folgt (Pose), t: Rennzeit, mode: 'chase' | 'idle' | 'side'
   frame(f, t, dt, mode = 'chase') {
-    this.clock += dt; const U = this.U; U.uGuide.value = this.guide || 0; U.uTime.value = this.clock; U.uT.value = t;
+    this.clock += dt; const U = this.U; U.uGuide.value = this.guide || 0; U.uBand.value = f.beat ? f.beat.win * f.beat.rate : 0; U.uTime.value = this.clock; U.uT.value = t;
     const W = {}, c = this.course;
     for (const g of this.root.children) if (g.isGroup) { const d = -g.position.z - f.s; g.visible = d > -60 && d < 620; } for (const a of this.anim) a(t, f.s);
     for (const m of this.boosts) { const b = m.userData, d = b.s - f.s; m.visible = d > -20 && d < 420; if (!m.visible) continue; wave(c.waves, b.x, b.s, t, W); m.position.y = W.h + 1.9; m.rotation.y = Math.sin(t * 1.6) * 0.5; m.scale.setScalar(m.userData.gone && m.userData.gone < t ? 0.001 : 1); }
@@ -389,7 +402,7 @@ export class World {
     const k = jump ? 1 : 1 - Math.exp(-dt * 7), kz = jump || mode !== 'idle' ? 1 : k;
     this.camP.set(lerp(this.camP.x, px, k), lerp(this.camP.y, py, k), lerp(this.camP.z, pz, kz)); this.camL.set(lerp(this.camL.x, lx, k), lerp(this.camL.y, ly, k), lerp(this.camL.z, lz, kz));
     this.shake *= Math.exp(-dt * 5); const sh = this.shake; this.cam.position.copy(this.camP).add(new V3((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh, 0)); this.cam.lookAt(this.camL);
-    const fov = this.baseFov + (mode === 'chase' ? clamp((v - 20) * 0.65, 0, 19) : 0); this.cam.fov = lerp(this.cam.fov, fov, 1 - Math.exp(-dt * 4)); this.cam.updateProjectionMatrix();
+    this.kick = (this.kick || 0) * Math.exp(-dt * 3); const fov = this.baseFov + (mode !== 'chase' ? 0 : f.beat ? clamp((v - 24) * 0.68, 0, 30) + this.kick * 6 : clamp((v - 20) * 0.65, 0, 19)); this.cam.fov = lerp(this.cam.fov, fov, 1 - Math.exp(-dt * 4)); this.cam.updateProjectionMatrix();
 
     U.uO.value.set(Math.round(this.camP.x / 2) * 2, 0, Math.round(this.camP.z / 2) * 2);
     U.uYaw.value = mode === 'chase' ? 0 : Math.atan2(this.camP.x - this.camL.x, this.camP.z - this.camL.z);
@@ -403,7 +416,7 @@ export class World {
       this.rain.geometry.attributes.position.needsUpdate = true;
     }
     this.flash = Math.max(0, (this.flash || 0) - dt * 3); if (this.thunder && (this.flashT -= dt) < 0) { this.flashT = 3 + Math.random() * 7; this.flash = 1; this.onThunder?.(); } U.uFlash.value = this.flash > 0.4 && this.flash < 0.6 ? 0.1 : this.flash * 0.8;
-    this.updWake(f, t, dt);
+    this.updStreaks(f.rush || 0, v, dt); this.updWake(f, t, dt);
     this.r.render(this.scene, this.cam);
     // Auflösung senken, wenn das Handy nicht mitkommt
     if (dt > 0) { this.fps = lerp(this.fps, 1 / dt, 0.03); if (!this.locked && this.fps < 42 && document.visibilityState === 'visible') { if (++this.slow > 90) { this.slow = 0; if (this.dropFps && this.fpsAt < this.dropFps * 1.1 && this.fps < this.dropFps * 1.1) { this.dpr = this.dropDpr; this.locked = true; } else if (this.dpr > 0.8) { this.dropFps = this.fps; this.dropDpr = this.dpr; this.fpsAt = 0; this.dpr *= 0.8; } else this.locked = true; this.r.setPixelRatio(this.dpr); this.resize(); } } else this.slow = 0; }

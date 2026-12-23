@@ -122,3 +122,14 @@ label.l{display:block;font-weight:650;margin:18px 0 6px}
 #ui:has(.page)~#snd,#ui:has(.boot)~#snd{display:none}
 .top{padding-right:72px}
 #hud:not([hidden])~#toast{top:calc(var(--t) + 206px)}
+/* Prototyp: Rauschstufen und Feder */
+#hud .rush{position:absolute;top:calc(var(--t) + 98px);left:18px;width:172px;font:800 19px/1.1 var(--cond)}
+#hud .rush div{display:flex;gap:4px;margin-top:6px}
+#hud .rush div i{flex:1;height:9px;border-radius:3px;background:rgba(5,22,33,.5);overflow:hidden}
+#hud .rush u{display:block;height:100%;background:var(--gold);transform:scaleX(0);transform-origin:left}
+#hud .rush[data-n="2"] u{background:#ff9130}#hud .rush[data-n="3"] u{background:#ff4b36}
+#hud .rush[data-n="3"] b{color:#ff9d8f}
+#hud .load{position:absolute;left:50%;bottom:calc(var(--b) + 76px);width:210px;height:14px;margin-left:-105px;border-radius:7px;background:rgba(5,22,33,.5);overflow:hidden}
+#hud .load i{display:block;height:100%;background:#d9f1f5;transform:scaleX(0);transform-origin:left}
+#hud .load.full i{background:var(--gold)}#hud .load.now{box-shadow:0 0 0 3px #fff}#hud .load.now i{background:#ff4b36}
+#hud .load~.teach{bottom:calc(var(--b) + 104px)}
