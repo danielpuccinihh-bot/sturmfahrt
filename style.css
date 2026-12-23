@@ -122,14 +122,21 @@ label.l{display:block;font-weight:650;margin:18px 0 6px}
 #ui:has(.page)~#snd,#ui:has(.boot)~#snd{display:none}
 .top{padding-right:72px}
 #hud:not([hidden])~#toast{top:calc(var(--t) + 206px)}
-/* Prototyp: Rauschstufen und Feder */
-#hud .rush{position:absolute;top:calc(var(--t) + 98px);left:18px;width:172px;font:800 19px/1.1 var(--cond)}
-#hud .rush div{display:flex;gap:4px;margin-top:6px}
-#hud .rush div i{flex:1;height:9px;border-radius:3px;background:rgba(5,22,33,.5);overflow:hidden}
-#hud .rush u{display:block;height:100%;background:var(--gold);transform:scaleX(0);transform-origin:left}
-#hud .rush[data-n="2"] u{background:#ff9130}#hud .rush[data-n="3"] u{background:#ff4b36}
-#hud .rush[data-n="3"] b{color:#ff9d8f}
-#hud .load{position:absolute;left:50%;bottom:calc(var(--b) + 76px);width:210px;height:14px;margin-left:-105px;border-radius:7px;background:rgba(5,22,33,.5);overflow:hidden}
-#hud .load i{display:block;height:100%;background:#d9f1f5;transform:scaleX(0);transform-origin:left}
-#hud .load.full i{background:var(--gold)}#hud .load.now{box-shadow:0 0 0 3px #fff}#hud .load.now i{background:#ff4b36}
-#hud .load~.teach{bottom:calc(var(--b) + 104px)}
+/* Moduswahl und Auto-Modus */
+.modes{display:flex;background:rgba(5,22,33,.6);border-radius:14px;padding:4px}
+.modes button{flex:1;min-height:46px;border-radius:11px;text-align:center;font-weight:700;color:var(--dim)}
+.modes .on{background:var(--foam);color:var(--ink)}
+#hud .gears{position:absolute;top:calc(var(--t) + 96px);left:18px;width:176px;font:800 21px/1.1 var(--cond)}
+#hud .gears div{display:flex;gap:4px;margin-top:5px}
+#hud .gears div i{flex:1;height:9px;border-radius:3px;background:rgba(5,22,33,.55);overflow:hidden}
+#hud .gears u{display:block;height:100%;background:var(--gold);transform:scaleX(0);transform-origin:left}
+#hud .gears i:nth-child(n+4) u{background:#ff9130}#hud .gears i:nth-child(6) u{background:#ff4b36}
+#hud .note{position:absolute;top:calc(var(--t) + 150px);left:50%;transform:translateX(-50%);text-align:center;font:700 15px/1 var(--body);opacity:0;transition:opacity .15s;padding:6px 16px 9px;border-radius:12px;background:rgba(5,22,33,.6)}
+#hud .note.on{opacity:1}#hud .note b{display:block;font:800 50px/1 var(--body)}#hud .note.h2{color:var(--gold)}#hud .note.h3{color:#ff8a7a}
+#hud .turbo{position:absolute;left:50%;bottom:calc(var(--b) + 172px);width:216px;margin-left:-108px;display:flex;gap:5px;opacity:0;transition:opacity .15s}
+#hud .turbo.on{opacity:1}#hud .turbo i{flex:1;height:14px;border-radius:4px;background:linear-gradient(90deg,var(--c,#fff) calc(var(--f,0)*100%),rgba(5,22,33,.6) 0)}
+#hud .nitro{pointer-events:auto;touch-action:none;position:absolute;bottom:calc(var(--b) + 70px);width:88px;height:88px;border-radius:50%;background:rgba(5,22,33,.55);border:3px solid rgba(255,255,255,.3);display:grid;place-content:center;gap:6px;text-align:center;font:800 23px/1 var(--cond);color:var(--dim)}
+#hud .nitro.r{right:16px}#hud .nitro.l{left:16px}
+#hud .nitro.ready{border-color:#4cc3ff;color:#fff;background:rgba(10,90,140,.7);box-shadow:0 0 18px rgba(76,195,255,.6)}
+#hud .nitro span{display:flex;gap:4px;justify-content:center}#hud .nitro i{width:11px;height:11px;border-radius:50%;background:rgba(255,255,255,.2)}#hud .nitro i.on{background:#4cc3ff}
+#hud .teach.car{left:8px;right:8px;bottom:calc(var(--b) + 8px);font-size:26px}#hud .teach.car small{font-size:15px;margin-top:2px}
