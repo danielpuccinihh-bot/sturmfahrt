@@ -317,6 +317,7 @@ const pages = {
   },
 };
 
+const syncMute = () => { audio.mute(pref.mute); const b = $('#snd'); b.textContent = pref.mute ? '🔇' : '🔊'; b.setAttribute('aria-label', pref.mute ? 'Ton einschalten' : 'Ton ausschalten'); };
 let lastArg;
 function show(v, arg) {
   view = v; if (arg !== undefined) lastArg = arg; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
@@ -425,7 +426,7 @@ const act = {
     me = me || known || n; if (!DEMO) local.set(PK + 'me', me); store.add('player', 0, me, { color: sel.me.color, emblem: sel.me.emblem }); sel.me = null; refresh(); harborKey = ''; show('home'); afterSync();
   },
   steer(v) { pref.steer = v; savePref(); show('more'); if (v === 'tilt') input.askTilt(); }, sens(v) { pref.sens = +v; savePref(); show('more'); },
-  mute() { pref.mute = !pref.mute; savePref(); audio.mute(pref.mute); show('more'); },
+  mute() { pref.mute = !pref.mute; savePref(); audio.unlock(); syncMute(); $('#snd').blur(); if (view === 'more') show('more'); },
   savestart() { const d = $('#sd').value; if (!d) return toast('Bitte ein Datum wählen.'); store.add('start', 0, me, { date: d }); refresh(); toast('Festgelegt. Leinen los!'); show('home'); afterSync(); },
   demo() { location.search = '?demo'; }, undemo() { location.search = ''; },
 };
@@ -436,7 +437,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id
 /* ---------- Start ---------- */
 async function boot() {
   try { gfx = new World($('#c')); } catch (e) { console.error(e); ui.innerHTML = '<p class="boot">Dieser Browser kann leider kein 3D anzeigen.</p>'; return; }
-  gfx.onThunder = () => audio.thunder(); audio.mute(pref.mute);
+  gfx.onThunder = () => audio.thunder(); syncMute();
   if (DEMO) { fillDemo(store, Math.max(1, Math.min(8, +params.get('demo') || 4)), me); }
   refresh(); store.onchange = () => { refresh(); if (view === 'home') show('home'); };
   if (!me) { show('hello'); store.sync().then(refresh); } else { show('home'); reload(); }

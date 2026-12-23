@@ -115,3 +115,10 @@ label.l{display:block;font-weight:650;margin:18px 0 6px}
 #hud .teach.dn.ok i{transform:scale(.82)}#hud .teach.up:not(.ok) b{color:#ff9d8f}
 #hud:not([hidden])~#toast{bottom:auto;top:calc(var(--t) + 150px)}
 #hud .teach i{width:46px;height:46px}
+/* Ton-Knopf: im Hafen, im Rennen (unter Pause) und im Replay (unter Schließen) */
+#snd{position:fixed;right:12px;top:calc(var(--t) + 14px);width:48px;height:48px;border-radius:50%;background:rgba(5,22,33,.5);font-size:21px;line-height:48px;text-align:center}
+#hud:not([hidden])~#snd{top:calc(var(--t) + 148px)}
+#ui:has(.rtop)~#snd{top:calc(var(--t) + 72px)}
+#ui:has(.page)~#snd,#ui:has(.boot)~#snd{display:none}
+.top{padding-right:72px}
+#hud:not([hidden])~#toast{top:calc(var(--t) + 206px)}
