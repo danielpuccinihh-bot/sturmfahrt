@@ -272,14 +272,16 @@ export class World {
     this.alt = alt;
   }
 
+  // Zeigt die Schiffswelt (null) oder die Ansicht eines anderen Spiels
+  use(view) { for (const v of [this.carView, this.klingeView]) if (v) v.root.visible = v === view; this.root.visible = this.ships.visible = this.wake.visible = this.spray.visible = !view; }
   setCourse(course, world, opts = {}) {
-    this.carView?.show(false); this.cam.up.set(0, 1, 0); this.course = course; this.temp = world.weather.temp ?? 10;
+    this.use(null); this.cam.up.set(0, 1, 0); this.course = course; this.temp = world.weather.temp ?? 10;
     this.root.traverse(o => { if (o.geometry) o.geometry.dispose(); }); this.root.clear(); this.anim = [];
     course.waves.forEach((w, i) => { this.U.uW.value[i].set(w.kx, w.ks, w.w, w.A); this.U.uP.value[i] = w.p; });
     const ice = this.temp < 4, lam = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     if (!opts.empty) for (const o of course.obs) {
       const g = new THREE.Group(); g.position.set(o.x, 0, -o.s); this.root.add(g);
-      if (o.type === 'riff') g.add(new THREE.Mesh(rockGeo(o.look || 0.5, o.r, course.rockTop + 0.4, ice && !o.trap), lam));
+      if (o.type === 'riff') g.add(new THREE.Mesh(rockGeo(o.look || 0.5, o.r, course.rockTop + 0.4, ice), lam));
       else if (o.type === 'strudel') this.anim.push(this.whirl(g, o));
       else if (o.type === 'fass') this.anim.push(this.barrel(g, o));
       else this.anim.push(this.kraken(g, o));

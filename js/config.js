@@ -2,26 +2,18 @@
 export const CFG = {
   // Web-App-URL des Google-Skripts (endet auf /exec). Leer = Ergebnisse bleiben nur auf diesem Handy.
   API: 'https://script.google.com/macros/s/AKfycbwAqrhiXpp3n5-6plfXMuTY5TxrTPBXlxV2c34gOx6JItC-c1gHuw-2Z6P3Ic4MEsAI/exec',
-  // Erster Spieltag, z. B. '2027-02-13'. null = wird einmal in der App unter "Mehr" festgelegt.
-  START: null,
-  DAYS: 7,
-  TRIES: 3,
-  // Neuer Spieltag beginnt um diese Uhrzeit (deutsche/dänische Zeit).
-  DAY_STARTS_AT: 4,
-  // Andere Zahl = komplett andere Strecken.
+  // Die Spiele. longer: true = länger ist besser, sonst gewinnt die kürzeste Zeit.
+  GAMES: {
+    schiff: { name: 'Sturmfahrt', icon: '⛵', text: 'Wikingerrennen über hohe Wellen' },
+    auto: { name: 'Küstenrausch', icon: '🏎️', text: 'Driften, Turbo zünden, Bestzeit fahren' },
+    klinge: { name: 'Klingentanz', icon: '⚔️', text: 'Überlebe so lange wie möglich', longer: true },
+  },
+  // Andere Zahl = andere Schiffsstrecke. Alte Bestzeiten passen dann nicht mehr dazu.
   SEED: 'nordsee-1',
-  LENGTH: 2000,        // Meter pro Tagesrennen
-  LENGTH_FINAL: 3200,  // Meter im Finale
-  // Punkte nach Tagesplatz. Wer danach kommt, kriegt 1. Wer nicht fährt, 0.
-  POINTS: [12, 10, 8, 7, 6, 5, 4, 3, 2, 1],
-  FINAL_FACTOR: 2,
-  // Punkte pro verschiedenem Opfer deiner Falle, höchstens so viele pro Tag.
-  TRAP_POINT: 1,
-  TRAP_MAX: 3,
-  // Ort am ersten Tag (danach wünscht sich der Tagessieger einen).
-  FIRST_PLACE: { n: 'Blåvand, Dänemark', lat: 55.56, lon: 8.02 },
+  LENGTH: 2000,        // Meter pro Schiffsrennen
 };
 
+// Orte für Zufallsstrecken: bestimmen Landschaft, Licht und Meer.
 export const PLACES = [
   { n: 'Blåvand, Dänemark', lat: 55.56, lon: 8.02 },
   { n: 'Skagen, Dänemark', lat: 57.76, lon: 10.65 },
@@ -45,3 +37,10 @@ export const PLACES = [
 
 export const COLORS = ['#d8342b', '#f2b51d', '#1f7fd1', '#2aa35a', '#e8742a', '#8a4fc9', '#e85c9a', '#16a5a5', '#23303b', '#8a5a34', '#9cc42b', '#f0ece0'];
 export const EMBLEMS = ['🐙', '🦀', '🐋', '⚓', '🦊', '🐻', '🧀', '🌭', '👑', '🦄', '🍺', '🐔', '🦖', '🍕', '👻', '🐝'];
+
+// Feste Strecken für die Highscores: gleiche Strecke und gleiches Wetter für alle, damit die Zeiten vergleichbar bleiben.
+export const SEEDS = { schiff: 'highscore', auto: 'kueste-1' };
+export const WORLDS = {
+  schiff: { place: PLACES[0], weather: { wind: 34, gust: 48, dir: 270, code: 2, temp: 9, cloud: 45, wave: 1.8, period: 7 } },
+  auto: { place: PLACES[0], weather: { wind: 15, gust: 20, dir: 270, code: 1, temp: 12, cloud: 25 } },
+};

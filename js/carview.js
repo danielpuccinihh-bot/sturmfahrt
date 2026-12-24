@@ -7,7 +7,7 @@ import { merge, M } from './render.js';
 const V3 = THREE.Vector3, C3 = THREE.Color, lerp = (a, b, u) => a + (b - a) * u, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const SPARK = ['#ffffff', '#4cc3ff', '#ff9a2e', '#d65bff'];
 
-const canvasTex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+export const canvasTex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
 const lam = o => new THREE.MeshLambertMaterial(o);
 
 /* ---------- Auto (Front zeigt nach -z) ---------- */
@@ -50,7 +50,7 @@ export class Car {
   }
 }
 
-class Puffs {
+export class Puffs {
   constructor(n, size, add) {
     this.n = n; this.i = 0; this.p = new Float32Array(n * 3).fill(-9999); this.c = new Float32Array(n * 3); this.b = new Float32Array(n * 3); this.v = new Float32Array(n * 3); this.l = new Float32Array(n); this.L = new Float32Array(n).fill(1); this.add = add;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.p, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.c, 3));
@@ -71,7 +71,6 @@ export class CarView {
     this.skid = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ color: '#08090a', transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); this.skid.frustumCulled = false; this.skid.renderOrder = 1; this.root.add(this.skid);
     this.cp = new V3(); this.shake = 0; this.kick = 0; this.camA = 0; this.clock = 0;
   }
-  show(on) { this.root.visible = on; const w = this.w; w.root.visible = w.ships.visible = w.wake.visible = w.spray.visible = !on; }
   setCourse(c, world) {
     this.c = c; this.road.traverse(o => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } if (o.isInstancedMesh) o.dispose(); }); this.road.clear(); this.cars.clear(); this.sa.fill(0); this.si = 0; this.lastS = null; this.fresh = true;
     this.sparks.l.fill(0); this.smoke.l.fill(0);

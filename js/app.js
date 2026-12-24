@@ -1,70 +1,43 @@
-// Ablauf und Oberfläche.
-import { CFG, PLACES, COLORS, EMBLEMS } from './config.js';
+// Ablauf und Oberfläche: Spiel wählen, spielen, Highscore, Replay.
+import { CFG, PLACES, COLORS, EMBLEMS, SEEDS, WORLDS } from './config.js';
 import * as K from './core.js';
 import { World, Ship } from './render.js';
-import { Store, local, forecast, findPlace, diceWeather, fillDemo } from './net.js';
+import { Store, local, diceWeather, fillDemo } from './net.js';
 import { audio } from './audio.js';
 import { CarView } from './carview.js';
-import { CarRace, CarIdle } from './carmode.js';
+import { CarRace, CarIdle, CarPlayer } from './carmode.js';
+import { KlingeView } from './klingeview.js';
+import { Fight, FightIdle, FightPlayer } from './klingemode.js';
+import { RULES } from './klinge.js';
 
 const $ = s => document.querySelector(s), ui = $('#ui'), hud = $('#hud');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const params = new URLSearchParams(location.search), DEMO = params.has('demo');
 const store = new Store(DEMO ? 'demo' : CFG.API ? 'api' : 'local');
-const PK = DEMO ? 'sf-demo-' : 'sf-';
-const pref = Object.assign({ steer: 'tilt', sens: 1, mute: false, taught: false, how: false, gold: true, mode: 'schiff', carTaught: false }, local.get(PK + 'pref', {}));
+const PK = DEMO ? 'sf-demo-' : 'sf-', GAMES = CFG.GAMES;
+const pref = Object.assign({ steer: 'tilt', sens: 1, mute: false, taught: false, how: false, gold: true, mode: 'schiff', carTaught: false, klingeTaught: false }, local.get(PK + 'pref', {}));
+if (!GAMES[pref.mode]) pref.mode = 'schiff';
 const savePref = () => local.set(PK + 'pref', pref);
 let me = DEMO ? 'Du' : local.get(PK + 'me', null);
-let S, today = 0, gfx, scene = null, view = 'home', worldNote = '', busy = false;
+let S, gfx, scene = null, view = 'home', board = pref.mode, busy = false;
 
 const player = n => S.players[n] || { name: n, color: '#f0ece0', emblem: '⚓' };
 const sail = n => { const p = player(n); return `<span class="sail" style="background:${esc(p.color)}">${esc(p.emblem)}</span>`; };
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3200); };
 const num = (v, d = 0) => Number(v).toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
-const wxText = w => { const c = w.code, n = c >= 95 ? 'Gewitter' : K && c >= 85 ? 'Schneeschauer' : c >= 80 ? 'Schauer' : c >= 71 && c <= 77 ? 'Schnee' : c >= 61 ? 'Regen' : c >= 51 ? 'Niesel' : c >= 45 ? 'Nebel' : c === 3 ? 'bedeckt' : c === 2 ? 'wolkig' : c === 1 ? 'heiter' : 'klar'; return n; };
-const wxLine = w => `<span>Wind ${num(w.wind)} km/h</span>${w.wave != null ? `<span>Wellen ${num(w.wave, 1)} m</span>` : ''}<span>${num(w.temp)} °C</span><span>${wxText(w)}</span>`;
-const isOver = () => today > CFG.DAYS, isOn = () => today >= 1 && today <= CFG.DAYS;
-const attemptKey = () => PK + 'try-' + (S.start || '') + '-' + today + '-' + me;
-const triesUsed = () => Math.max(S.runs.filter(r => r.day === today && r.user === me).length, DEMO ? 0 : local.get(attemptKey(), 0));
-const myRun = d => K.dayRanking(S, d).find(e => e.user === me);
-const dayName = d => (d === CFG.DAYS ? 'Finale' : 'Tag ' + d);
-
-function refresh() {
-  S = store.state;
-  const start = S.start || CFG.START;
-  S.start = start;
-  today = start ? K.dayNumber(start) : 0;
-}
-
-/* ---------- Tag vorbereiten ---------- */
-async function ensureWorld() {
-  if (!isOn() || S.worlds[today] || busy) return;
-  busy = true; const day = today;
-  try {
-    if (store.mode === 'api' && !store.fresh && !(await store.sync())) throw new Error('offline');
-    refresh(); if (S.worlds[day]) return;
-    const pl = K.placeFor(S, day, PLACES); let weather;
-    try { [weather] = await forecast([pl.place], K.dateKey()); } catch { weather = diceWeather(day + pl.place.n); }
-    await store.putWorld(day, me || 'Sturmfahrt', { place: pl.place, by: pl.by, rank: pl.rank, weather, traps: K.trapsFor(S, day), kraken: K.krakenOwner(S, day) });
-    refresh();
-  } catch { worldNote = 'Kein Netz. Das Tagesrennen lädt, sobald du wieder Empfang hast. Üben geht trotzdem.'; } finally { busy = false; }
-}
-
-let practice = null;
-async function practiceWorld() {
-  if (S.worlds[Math.min(today, CFG.DAYS)]) return S.worlds[Math.min(today, CFG.DAYS)];
-  if (practice) return practice;
-  let weather; try { [weather] = await forecast([CFG.FIRST_PLACE], K.dateKey()); } catch { weather = diceWeather('uebung'); }
-  return (practice = { place: CFG.FIRST_PLACE, weather, traps: [] });
-}
+const refresh = () => { S = store.state; };
+const myBest = game => K.ranking(S, game).find(r => r.user === me);
+// Gegen wen es geht: der Nächstbessere, für den Ersten die eigene Bestleistung, für Neue der Letzte.
+const goalOf = game => { const R = K.ranking(S, game), i = R.findIndex(r => r.user === me); return i > 0 ? R[i - 1] : i === 0 ? R[0] : R.at(-1) || null; };
 
 /* ---------- Szenen ---------- */
 class Idle {
-  constructor(world) { this.world = world; this.course = K.makeCourse({ ...world, traps: [] }, 'hafen', 1); gfx.setSky(world, Date.now()); gfx.setCourse(this.course, world, { empty: true }); gfx.ships.clear(); this.ship = new Ship(player(me), false); gfx.ships.add(this.ship.g); this.t = 0; this.s = 40; }
+  constructor(world) { this.idle = true; this.world = world; this.course = K.makeCourse(world, 'hafen'); gfx.setSky(world, Date.now()); gfx.setCourse(this.course, world, { empty: true }); gfx.ships.clear(); this.ship = new Ship(player(me), false); gfx.ships.add(this.ship.g); this.t = 0; this.s = 40; }
   frame(dt) { this.t += dt; this.s += dt * 3; const w = K.wave(this.course.waves, 0, this.s, this.t); const p = { s: this.s, x: 0, y: w.h, slope: w.hs, hx: w.hx, vx: 0, v: 3 }; this.ship.pose(p, dt, this.t); gfx.frame(p, this.t, dt, 'idle'); audio.amb(0, this.world.weather.wind / 90, false); }
 }
 
 const input = {
+  isTouch: () => matchMedia('(pointer: coarse)').matches,
   steer: 0, press: false, nitro: false, tilt: 0, tiltOk: false, keys: {}, touches: new Map(), stick: null,
   thumb() { return pref.steer === 'touch' || !this.tiltOk; },
   read() {
@@ -85,30 +58,32 @@ addEventListener('deviceorientation', e => {
   const v = o === 90 ? Math.sin(b) : o === 270 || o === -90 ? -Math.sin(b) : o === 180 ? -Math.cos(b) * Math.sin(g) : Math.cos(b) * Math.sin(g);
   input.tilt = Math.asin(Math.max(-1, Math.min(1, v))) * 180 / Math.PI; input.tiltOk = true;
 });
-const cv = $('#c'), racing = () => scene instanceof Race || !!scene?.drive;
-cv.addEventListener('pointerdown', e => { if (!racing()) return; e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch { /* egal */ } input.touches.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX }); });
-cv.addEventListener('pointermove', e => { const t = input.touches.get(e.pointerId); if (t) t.x = e.clientX; });
-for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(n, e => input.touches.delete(e.pointerId));
+const cv = $('#c'), racing = () => !!scene?.drive;
+cv.addEventListener('pointerdown', e => { if (!racing()) return; e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch { /* egal */ } if (scene.pointer) return scene.pointer('down', e); input.touches.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX }); });
+cv.addEventListener('pointermove', e => { if (scene?.pointer) return scene.pointer('move', e); const t = input.touches.get(e.pointerId); if (t) t.x = e.clientX; });
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(n, e => { input.touches.delete(e.pointerId); scene?.pointer?.('up', e); });
 addEventListener('contextmenu', e => { if (e.target === cv) e.preventDefault(); });
-addEventListener('keydown', e => { if (racing() && !scene.over) { if (e.code === 'ShiftLeft' || e.code === 'ArrowUp') input.nitro = true; input.keys[e.code] = true; if (['Space', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); if (e.code === 'Escape') scene.pause(); } });
+addEventListener('keydown', e => { if (racing() && !scene.over) { if (e.code === 'ShiftLeft' || e.code === 'ArrowUp') input.nitro = true; input.keys[e.code] = true; if (['Space', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); if (e.code === 'Escape') scene.pause(); else scene.key?.(e); } });
 addEventListener('keyup', e => { if (e.code === 'ShiftLeft' || e.code === 'ArrowUp') input.nitro = false; input.keys[e.code] = false; });
+addEventListener('blur', () => { input.keys = {}; input.nitro = false; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (racing()) scene.pause(); } else if (store.mode === 'api' && view === 'home') reload(); });
 
 class Race {
-  constructor(world, seed, day, ghosts, ranked) {
-    this.world = world; this.day = day; this.ranked = ranked; this.seed = seed;
-    this.course = K.makeCourse(world, seed, day); this.st = K.newState(this.course); this.rec = new K.Recorder(); this.acc = 0; this.pre = -3.2; this.lastCount = 9;
+  // ghosts: Läufe mit Spur, goal: Lauf, auf den der Abstand angezeigt wird
+  constructor(world, seed, ghosts, goal, ranked) {
+    this.drive = true; this.game = 'schiff'; this.world = world; this.ranked = ranked; this.seed = seed;
+    this.course = K.makeCourse(world, seed); this.st = K.newState(this.course); this.rec = new K.Recorder(); this.acc = 0; this.pre = -3.2; this.lastCount = 9;
     gfx.setSky(world, Date.now()); gfx.setCourse(this.course, world); gfx.ships.clear(); gfx.camP.z = 1e5;
     this.ghosts = ghosts.map(g => { const ship = new Ship(player(g.user), true, true); gfx.ships.add(ship.g); return { ...g, tr: K.decodeTrack(g.track), ship, p: {} }; });
     this.ship = new Ship(player(me), false); gfx.ships.add(this.ship.g); input.touches.clear(); input.keys = {};
-    this.lead = this.ghosts.slice().sort((a, b) => a.time - b.time)[0]; this.best = K.dayRanking(S, day)[0]?.run.time;
-    const thumb = pref.steer === 'touch' || !input.tiltOk; this.teach = !pref.taught;
+    this.lead = this.ghosts.find(g => g.id === goal?.id);
+    const thumb = input.thumb(); this.teach = !pref.taught;
     ui.innerHTML = ''; hud.hidden = false;
     hud.innerHTML = `<div class="prog">${this.ghosts.map(g => `<i style="background:${esc(player(g.user).color)}"></i>`).join('')}<i class="me" style="background:${esc(player(me).color)}"></i></div><div class="time">0:00.0</div><div class="gap"></div><div class="spd"><b>0</b><small>km/h</small></div><div class="pop"></div><div class="teach" ${this.teach ? '' : 'hidden'}></div><div class="count"></div>${thumb ? '<div class="zones"><span>Hier wischen: lenken</span><span>Hier drücken</span></div>' : ''}<div class="stick" hidden><i></i></div><button data-a="pause" aria-label="Pause">II</button>`;
     this.el = Object.fromEntries(['time', 'gap', 'pop', 'teach', 'count', 'stick', 'zones'].map(c => [c, hud.querySelector('.' + c)])); this.el.spd = hud.querySelector('.spd b'); this.dots = [...hud.querySelectorAll('.prog i')];
     audio.horn(false);
   }
-  pause() { if (this.paused || this.over) return; this.paused = true; input.touches.clear(); audio.amb(0, 0, false); ui.innerHTML = `<div class="pause"><h2>Pause</h2><button class="btn main" data-a="resume">Weiterfahren</button><button class="btn" data-a="quit">Rennen aufgeben</button>${this.ranked ? '<p class="dim sm">Aufgeben kostet den Versuch.</p>' : ''}</div>`; }
+  pause() { if (this.paused || this.over) return; this.paused = true; input.touches.clear(); audio.amb(0, 0, false); ui.innerHTML = `<div class="pause"><h2>Pause</h2><button class="btn main" data-a="resume">Weiterfahren</button><button class="btn" data-a="again">Neu starten</button><button class="btn" data-a="quit">Rennen beenden</button></div>`; }
   pop(big, small, long) { const p = this.el.pop; p.innerHTML = esc(big) + (small ? `<small>${esc(small)}</small>` : ''); p.classList.remove('go'); p.classList.toggle('long', !!long); void p.offsetWidth; p.classList.add('go'); }
   frame(dt) {
     if (this.paused) dt = 0;
@@ -127,7 +102,7 @@ class Race {
     this.draw(p, vt, dt);
     if (this.over) return;
     this.el.time.textContent = K.fmt(st.t).slice(0, -1); this.el.spd.textContent = Math.round(st.v * 3.6);
-    if (this.lead) { const g = st.t - K.timeAt(this.lead.tr, st.s); this.el.gap.textContent = `${g > 0 ? '+' : '−'}${num(Math.abs(g), 1)} s auf ${this.lead.user}`; this.el.gap.className = 'gap ' + (g > 0 ? 'plus' : 'minus'); }
+    if (this.lead) { const g = st.t - K.timeAt(this.lead.tr, st.s); this.el.gap.textContent = `${g > 0 ? '+' : '−'}${num(Math.abs(g), 1)} s auf ${this.lead.user === me ? 'deine Bestzeit' : this.lead.user}`; this.el.gap.className = 'gap ' + (g > 0 ? 'plus' : 'minus'); }
     if (this.el.zones && st.t > 6) this.el.zones.hidden = true;
     if (input.stick) { const s = input.stick; this.el.stick.hidden = false; this.el.stick.style.left = s.x0 + 'px'; this.el.stick.style.top = s.y0 + 'px'; this.el.stick.firstChild.style.transform = `translateX(${input.steer * 40}px)`; } else this.el.stick.hidden = true;
     if (this.teach) {
@@ -149,8 +124,7 @@ class Race {
       else if (e.k === 'boost') { this.course.boosts[e.i].gone = st.t; audio.boost(); this.pop('Rückenwind!'); buzz(20); }
       else if (e.k === 'crash') {
         gfx.shake = e.o.type === 'strudel' ? 0.7 : 2; if (e.o.type !== 'strudel') { audio.crash(); gfx.splash(st, 11, 60); buzz([80, 40, 120]); } else audio.tone(300, 70, 0.9, 0.25, 'sine');
-        const n = (K.TRAPS[e.o.type] || K.TRAPS.riff).name;
-        if (e.o.trap) this.pop(e.o.by === me ? 'Eigene Falle!' : `${e.o.by}: ${n}!`, e.o.msg ? `„${e.o.msg}“` : '', true); else this.pop('Rumms!');
+        this.pop(e.o.type === 'riff' ? 'Rumms!' : K.TRAPS[e.o.type].name + '!');
       } else if (e.k === 'finish') this.finish();
     }
     st.ev.length = 0;
@@ -158,96 +132,118 @@ class Race {
   }
   finish() {
     const st = this.st; this.over = true; this.after = 0; audio.horn(true); this.el.teach.hidden = true; pref.taught = true; savePref(); gfx.splash(st, 12, 80);
-    const before = K.dayRanking(S, this.day)[0], time = +st.t.toFixed(2);
-    if (this.ranked) { this.row = store.add('run', this.day, me, { time, hits: st.hits, jumps: st.jumps, air: +st.bestAir.toFixed(1), vmax: Math.round(st.vmax * 3.6) }, this.rec.toString()); refresh(); }
-    else this.practiceRun = { id: 'uebung', user: me, day: this.day, time, hits: st.hits, ts: Date.now(), track: this.rec.toString() };
-    this.newBest = this.ranked && (!before || time < before.run.time);
-    this.pop(this.newBest ? 'Tagesbestzeit!' : 'Im Ziel!', K.fmt(time), true);
-    setTimeout(() => { if (scene === this) { hud.hidden = true; show('result', this); } }, 2300);
+    this.time = +st.t.toFixed(2); this.track = this.rec.toString(); this.extra = { hits: st.hits.length, jumps: st.jumps, air: +st.bestAir.toFixed(1), vmax: Math.round(st.vmax * 3.6) }; record(this);
+    this.pop(this.newBest ? 'Bestzeit!' : 'Im Ziel!', K.fmt(this.time), true);
+    setTimeout(() => { ended(this); }, 2300);
   }
 }
 
-class Replay {
-  // runs: [{id,user,time,hits,ts,track}], opts: { follow, at, clips, back }
-  constructor(world, seed, day, runs, opts = {}) {
-    this.world = world; this.day = day; this.opts = opts; this.speed = 1; this.playing = true; this.cam = 'chase'; this.t = opts.at ?? 0;
-    this.course = K.makeCourse(world, seed, day); gfx.setSky(world, runs[0].ts || Date.now()); gfx.setCourse(this.course, world); gfx.ships.clear();
-    this.R = runs.map(r => { const ship = new Ship(player(r.user), false, runs.length > 1); gfx.ships.add(ship.g); return { ...r, tr: K.decodeTrack(r.track), ship, p: {}, was: false }; });
-    this.end = Math.max(...this.R.map(r => r.tr.end)) + 1.5; this.f = Math.max(0, this.R.findIndex(r => r.user === opts.follow)); this.clips = opts.clips; this.ci = 0;
-    this.obs = Object.fromEntries(this.course.obs.map(o => [o.id, o])); hud.hidden = true; if (this.clips) this.clip(0); this.ui();
+/* ---------- Replay ---------- */
+class ShipPlayer {
+  constructor(world, seed, runs) {
+    this.course = K.makeCourse(world, seed); gfx.setSky(world, Date.now()); gfx.setCourse(this.course, world); gfx.ships.clear(); this.t = 0; this.f = 0; this.cam = 'chase'; this.info = '';
+    this.R = runs.map(r => { const ship = new Ship(player(r.user), false, runs.length > 1); gfx.ships.add(ship.g); return { tr: K.decodeTrack(r.track), ship, p: {}, was: false }; }); this.end = Math.max(...this.R.map(r => r.tr.end)) + 1.5;
   }
-  clip(i) { this.ci = i; const c = this.clips[i]; this.f = Math.max(0, this.R.findIndex(r => r.id === c.id)); this.t = Math.max(0, c.t - 2.6); this.stop = c.t + 2.6; this.cam = i % 2 ? 'side' : 'chase'; this.ui(); }
-  caption() { if (!this.clips) return ''; const c = this.clips[this.ci], o = this.obs[c.o]; if (!o) return ''; return `${o.by === this.R[this.f].user ? 'Erwischt die eigene Falle' : K.TRAPS[o.type].name + ' von ' + o.by}${o.msg ? ` · „${o.msg}“` : ''}`; }
+  seek(t) { this.t = t; }
+  frame(d, dt) {
+    this.t = Math.min(this.end, this.t + d);
+    this.R.forEach((r, i) => { if (r.ship.label) r.ship.label.visible = i !== this.f; K.sampleTrack(r.tr, this.t, this.course.waves, r.p); r.ship.pose(r.p, dt, this.t); if (r.was && !r.p.air) { gfx.splash(r.p, 5, 14); if (i === this.f) audio.land(1); } r.was = r.p.air; if (r.p.stun && !r.st) { gfx.splash(r.p, 11, 50); if (i === this.f) { audio.crash(); gfx.shake = 1.4; } } r.st = r.p.stun; });
+    const p = this.R[this.f].p; gfx.frame(p, this.t, dt, this.cam); audio.amb(d ? p.v : 0, 0.4, p.air); this.info = `${Math.round(p.v * 3.6)} km/h` + (this.R.length > 1 ? ` · Platz ${this.R.filter(r => r.p.s > p.s).length + 1}` : '');
+  }
+}
+// Bedienung für alle drei Spiele. pl: ShipPlayer, CarPlayer oder FightPlayer
+class Replay {
+  constructor(pl, game, runs, back) { this.pl = pl; this.game = game; this.runs = runs; this.back = back; this.f = 0; this.speed = 1; this.playing = true; hud.hidden = true; this.ui(); }
   ui() {
-    const r = this.R[this.f];
-    ui.innerHTML = `<div class="rtop"><div><h2>${esc(r.user)}</h2><p>${this.clips ? esc(this.caption()) : `${dayName(this.day)} · ${esc(this.world.place.n)}`}</p><p class="num rt"></p></div><button data-a="rclose">Schließen</button></div>
-    <div class="rp">${this.clips ? `<p class="sm">Crash ${this.ci + 1} von ${this.clips.length}</p><div class="row"><button class="btn" data-a="rclip" data-v="-1">Zurück</button><button class="btn" data-a="rclip" data-v="0">Nochmal</button><button class="btn" data-a="rclip" data-v="1">Weiter</button></div>`
-      : `<input type="range" min="0" max="${this.end}" step="0.1" value="${this.t}" aria-label="Zeit"><div class="row"><button class="btn" data-a="rplay">${this.playing ? 'Pause' : 'Abspielen'}</button><button class="btn" data-a="rspeed">Tempo ${num(this.speed, this.speed < 1 ? 1 : 0)}×</button><button class="btn" data-a="rcam">Kamera</button></div>${this.R.length > 1 ? `<div class="chips">${this.R.map((x, i) => `<button class="chip ${i === this.f ? 'on' : ''}" data-a="rfollow" data-v="${i}">${esc(x.user)}</button>`).join('')}</div>` : ''}`}</div>`;
-    this.range = ui.querySelector('input'); this.rt = ui.querySelector('.rt');
-    this.range?.addEventListener('input', () => { this.t = +this.range.value; });
+    const r = this.runs[this.f], many = this.runs.length > 1;
+    ui.innerHTML = `<div class="rtop"><div><h2>${esc(r.user)}</h2><p>${GAMES[this.game].name} · ${K.fmt(r.time)}</p><p class="num rt"></p></div><button data-a="rclose">Schließen</button></div>
+    <div class="rp"><input type="range" min="0" max="${this.pl.end}" step="0.1" value="${this.pl.t}" aria-label="Zeit"><div class="row"><button class="btn" data-a="rplay">${this.playing ? 'Pause' : 'Abspielen'}</button><button class="btn" data-a="rspeed">Tempo ${num(this.speed, this.speed < 1 ? 1 : 0)}×</button>${this.pl.cam ? '<button class="btn" data-a="rcam">Kamera</button>' : ''}</div>${many ? `<div class="chips">${this.runs.map((x, i) => `<button class="chip ${i === this.f ? 'on' : ''}" data-a="rfollow" data-v="${i}">${esc(x.user)}</button>`).join('')}</div>` : ''}</div>`;
+    this.range = ui.querySelector('input'); this.rt = ui.querySelector('.rt'); this.range.addEventListener('input', () => { this.want = +this.range.value; });
   }
   frame(dt) {
-    const slow = this.clips && Math.abs(this.t - (this.stop - 2.6)) < 0.8 ? 0.35 : 1, d = this.playing ? dt * this.speed * slow : 0;
-    this.t += d; if (this.t > this.end) { this.t = this.end; this.playing = false; this.ui(); }
-    if (this.clips && this.t > this.stop) { if (this.ci < this.clips.length - 1) this.clip(this.ci + 1); else this.clip(0); }
-    this.R.forEach((r, i) => { if (r.ship.label) r.ship.label.visible = i !== this.f; K.sampleTrack(r.tr, this.t, this.course.waves, r.p); r.ship.pose(r.p, dt, this.t); if (r.was && !r.p.air) { gfx.splash(r.p, 5, 14); if (i === this.f) audio.land(1); } r.was = r.p.air; if (r.p.stun && !r.st) { gfx.splash(r.p, 11, 50); if (i === this.f) { audio.crash(); gfx.shake = 1.4; } } r.st = r.p.stun; });
-    const p = this.R[this.f].p; gfx.frame(p, this.t, dt, this.cam); audio.amb(this.playing ? p.v : 0, 0.4, p.air);
-    if (this.range && this.playing) this.range.value = this.t;
-    const pos = this.R.filter(r => r.p.s > p.s).length + 1; if (this.rt) this.rt.textContent = `${K.fmt(Math.min(this.t, this.end))} · ${Math.round(p.v * 3.6)} km/h${this.R.length > 1 ? ` · Platz ${pos}` : ''}`;
+    const p = this.pl; if (this.want != null) { p.seek(this.want); this.want = null; } p.frame(this.playing ? dt * this.speed : 0, dt);
+    if (this.playing) { this.range.value = p.t; if (p.t >= p.end - 0.02) { this.playing = false; this.ui(); } } this.rt.textContent = `${K.fmt(Math.min(p.t, p.end))} · ${p.info}`;
   }
 }
-
-async function openReplay(day, runs, opts) {
-  audio.unlock(); toast('Aufzeichnung wird geladen …');
-  const tr = await store.tracks(runs.map(r => r.id)), ok = runs.map(r => ({ ...r, track: r.track || tr[r.id] })).filter(r => r.track);
-  $('#toast').classList.remove('on'); if (!ok.length) return toast('Aufzeichnung nicht erreichbar. Probier es mit Empfang noch mal.');
-  if (opts?.clips) { const ids = new Set(ok.map(r => r.id)); opts.clips = opts.clips.filter(c => ids.has(c.id)); if (!opts.clips.length) return toast('Noch keine Crashs in Fallen.'); }
-  view = 'replay'; scene = new Replay(S.worlds[day], String(day), day, ok, { back: 'replays', ...opts });
-}
-const clipsOf = (day, filter = () => true) => { const own = new Map((S.worlds[day]?.traps || []).map(t => [t.id, t])); return S.runs.filter(r => r.day === day).flatMap(r => r.hits.filter(([id]) => own.has(id)).map(([o, t]) => ({ id: r.id, user: r.user, o, t, by: own.get(o).by }))).filter(filter); };
-const openClips = (day, filter, back) => { const clips = clipsOf(day, filter); if (!clips.length) return toast('Noch keine Crashs in Fallen.'); const ids = new Set(clips.map(c => c.id)); openReplay(day, S.runs.filter(r => ids.has(r.id)), { clips, back }); };
-
-async function startRace(ranked) {
-  audio.unlock(); await input.askTilt();
-  if (ranked) {
-    if (triesUsed() >= CFG.TRIES) return;
-    const w = S.worlds[today]; if (!w) return;
-    const rank = K.dayRanking(S, today); toast('Geisterschiffe legen ab …');
-    const tr = await store.tracks(rank.map(e => e.run.id)); $('#toast').classList.remove('on');
-    if (!DEMO) local.set(attemptKey(), triesUsed() + 1);
-    view = 'race'; scene = new Race(w, String(today), today, rank.filter(e => tr[e.run.id]).map(e => ({ user: e.user, time: e.run.time, track: tr[e.run.id] })), true);
-  } else { const w = await practiceWorld(); view = 'race'; scene = new Race({ ...w, traps: [] }, 'uebung' + Math.floor(Math.random() * 1e6), 1, [], false); }
+async function openReplay(game, runs, back, course) {
+  if (busy) return; busy = true;
+  try {
+    audio.unlock(); if (game === 'klinge') { runs = runs.filter(r => r.v === RULES); if (!runs.length) return toast('Dieser Kampf stammt aus einer älteren Spielversion und lässt sich nicht mehr abspielen.'); }
+    const miss = runs.filter(r => !r.track).map(r => r.id); if (miss.length) toast('Aufzeichnung wird geladen …'); const tr = miss.length ? await store.tracks(miss) : {}, ok = runs.map(r => ({ ...r, track: r.track || tr[r.id] })).filter(r => r.track);
+    $('#toast').classList.remove('on'); if (!ok.length) return toast('Aufzeichnung nicht erreichbar. Probier es mit Empfang noch mal.');
+    const { world, seed } = course || { world: WORLDS[game], seed: SEEDS[game] };
+    view = 'replay'; scene = new Replay(game === 'schiff' ? new ShipPlayer(world, seed, ok) : game === 'auto' ? new CarPlayer(ctx('auto'), world, seed, ok) : new FightPlayer(ctx('klinge'), ok[0]), game, ok, back);
+  } finally { busy = false; }
 }
 
-/* ---------- Auto-Modus ---------- */
-// Alles bleibt auf diesem Gerät: Bestzeit und Geist der Tagesstrecke werden gespeichert, die von Zufallsstrecken nur bis zum Neuladen.
-const CAR_KEY = PK + 'auto-1', carBests = {}, carDaily = () => 'auto-' + K.dateKey();
-const carBest = seed => { const b = seed === carDaily() ? local.get(CAR_KEY, null) : null; return b?.seed === seed ? b : carBests[seed] || null; };
-const carWorld = () => (isOn() && S.worlds[today]) || practice || { place: CFG.FIRST_PLACE, weather: { wind: 15, code: 1, temp: 12, cloud: 25 } };
-const carCtx = () => ({ gfx, view: (gfx.carView ||= new CarView(gfx)), input, audio, hud, ui, pref, savePref, num, driver: () => player(me), onEnd: r => {
-  if (scene !== r) return; if (r.newBest) { const b = { seed: r.seed, time: r.time, track: r.rec }; carBests[r.seed] = b; if (r.seed === carDaily()) local.set(CAR_KEY, b); } show('carresult', r);
-} });
-async function startCar(seed) { if (startCar.lock) return; startCar.lock = true; try { audio.unlock(); await input.askTilt(); view = 'race'; scene = new CarRace(carCtx(), carWorld(), seed, carBest(seed)); } finally { startCar.lock = false; } }
-const modeTabs = () => `<div class="modes" role="group" aria-label="Modus"><button data-a="mode" data-v="schiff" class="${pref.mode === 'auto' ? '' : 'on'}">⛵ Schiff</button><button data-a="mode" data-v="auto" class="${pref.mode === 'auto' ? 'on' : ''}">🏎️ Auto</button></div>`;
+/* ---------- Spielen ---------- */
+const ctx = game => ({ gfx, view: game === 'klinge' ? (gfx.klingeView ||= new KlingeView(gfx)) : (gfx.carView ||= new CarView(gfx)), input, audio, hud, ui, pref, savePref, num, driver: n => player(n || me), record, onEnd: ended });
+
+// course: { world, seed, best } für Zufallsstrecken (zählt nicht), sonst die Highscore-Strecke
+async function play(game, course) {
+  if (busy) return; busy = true;
+  try {
+    audio.unlock(); if (game !== 'klinge') await input.askTilt(); refresh();
+    const goal = course ? course.best : goalOf(game), w = course || { world: WORLDS[game], seed: SEEDS[game] }; let G = [];
+    if (game !== 'klinge') {
+      const mine = myBest(game), list = course ? [goal].filter(Boolean) : game === 'auto' ? [goal].filter(Boolean) : [...new Set([goal, mine, ...K.ranking(S, game).slice(0, 5)])].filter(Boolean), need = list.filter(r => !r.track).map(r => r.id);
+      if (need.length) toast('Geister machen sich bereit …'); const tr = need.length ? await store.tracks(need) : {}; G = list.map(r => ({ ...r, track: r.track || tr[r.id] })).filter(r => r.track); $('#toast').classList.remove('on');
+    }
+    pref.mode = game; view = 'race';
+    scene = game === 'schiff' ? new Race(w.world, w.seed, G, goal, !course) : game === 'auto' ? new CarRace(ctx('auto'), w.world, w.seed, G[0] || null, !course) : new Fight(ctx('klinge'), goal); scene.course0 = course;
+  } finally { busy = false; }
+}
+// Am Ende eines Laufs: r bekommt run (für das Replay), before (alte Bestleistung) und newBest. Gespeichert werden nur neue Bestleistungen.
+function record(r) {
+  const data = { game: r.game, time: r.time, ...r.extra }; r.before = r.ranked ? myBest(r.game) : r.course0?.best; r.newBest = !r.before || K.better(r.game, r.time, r.before.time);
+  r.run = { ...data, id: 'letzter', user: me, ts: Date.now(), track: r.track };
+  if (r.newBest) { if (r.ranked) { store.add('run', me, data, r.track); refresh(); } else if (r.course0) r.course0.best = r.run; }
+}
+function ended(r) { if (scene !== r) return; hud.hidden = true; show('result', r); }
+const randomCourse = () => ({ seed: 'z' + Math.floor(Math.random() * 1e6), world: { place: PLACES[Math.floor(Math.random() * PLACES.length)], weather: diceWeather() }, best: null });
 
 /* ---------- Seiten ---------- */
-const nav = on => `<nav class="nav">${[['home', 'Hafen'], ['table', 'Wertung'], ['replays', 'Replays'], ['more', 'Mehr']].map(([k, n]) => `<button data-a="go" data-v="${k}" class="${on === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
-const runLi = (e, i) => `<button class="li ${e.user === me ? 'me' : ''}" data-a="run" data-v="${esc(e.run.id)}"><span class="pl">${e.place}</span>${sail(e.user)}<div><b>${esc(e.user)}</b><span class="dim sm num">${K.fmt(e.run.time)} · ${e.run.jumps} Sprünge${e.trap ? ` · Falle +${e.trap}` : ''}</span></div><span class="pts">${e.race + e.trap}</span></button>`;
-let sel = { day: 0, trap: null, places: null, found: null };
+const nav = on => `<nav class="nav">${[['home', 'Spielen'], ['scores', 'Highscores'], ['more', 'Mehr']].map(([k, n]) => `<button data-a="go" data-v="${k}" class="${on === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
+const tabs = (on, a) => `<div class="modes" role="group" aria-label="Spiel">${Object.entries(GAMES).map(([k, g]) => `<button data-a="${a}" data-v="${k}" class="${on === k ? 'on' : ''}"><i>${g.icon}</i>${g.name}</button>`).join('')}</div>`;
+const one = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : `${r.kills} besiegt · Serie ${r.streak}`);
+const howPage = { schiff: 'how', auto: 'carhow', klinge: 'klingehow' };
+let draft = null;
 
 const pages = {
   hello() {
-    const d = (sel.me ||= { name: me || params.get('ich') || '', color: me ? player(me).color : COLORS[Math.floor(Math.random() * 11)], emblem: me ? player(me).emblem : EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)] });
-    return `<main class="page"><h2>${me ? 'Dein Schiff' : 'Wer sticht in See?'}</h2><p class="dim">${me ? 'Neues Segel für dein Langschiff.' : 'Sieben Tage, jeden Tag eine neue Strecke im echten Wetter. Gegen die Geister der anderen.'}</p>
+    const d = (draft ||= { name: me || params.get('ich') || '', color: me ? player(me).color : COLORS[Math.floor(Math.random() * 11)], emblem: me ? player(me).emblem : EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)] });
+    return `<main class="page"><h2>${me ? 'Dein Aussehen' : 'Wer spielt?'}</h2><p class="dim">${me ? 'Farbe und Wappen gelten in allen Spielen.' : 'Drei Spiele, ein Ziel: der Highscore.'}</p>
     <label class="l" for="nm">Dein Name</label><input class="field" id="nm" maxlength="14" autocomplete="off" value="${esc(d.name)}" ${me ? 'disabled' : ''} placeholder="z. B. Smilla">
-    <label class="l">Segelfarbe</label><div class="pick">${COLORS.map(c => `<button data-a="color" data-v="${c}" class="${c === d.color ? 'on' : ''}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}</div>
+    <label class="l">Farbe</label><div class="pick">${COLORS.map(c => `<button data-a="color" data-v="${c}" class="${c === d.color ? 'on' : ''}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}</div>
     <label class="l">Wappen</label><div class="pick">${EMBLEMS.map(c => `<button data-a="emblem" data-v="${c}" class="${c === d.emblem ? 'on' : ''}">${c}</button>`).join('')}</div>
-    <div class="stack"><button class="btn main" data-a="saveme">${me ? 'Speichern' : 'An Bord gehen'}</button>${me ? '<button class="btn" data-a="go" data-v="more">Abbrechen</button>' : ''}</div></main>`;
+    <div class="stack"><button class="btn main" data-a="saveme">${me ? 'Speichern' : 'Los geht’s'}</button>${me ? '<button class="btn" data-a="go" data-v="more">Abbrechen</button>' : ''}</div></main>`;
   },
-  carhome() {
-    const b = carBest(carDaily()), w = carWorld();
-    return `<header class="top"><p class="day">Strecke des Tages</p><h1 style="font-size:38px">Küstenrausch</h1><div class="wx"><span>${esc(w.place.n)}</span>${wxLine(w.weather)}</div></header><div class="grow"></div>
-    <section class="dock">${modeTabs()}<button class="btn main" data-a="car">${b ? 'Bestzeit angreifen' : 'Losfahren'}<small>${b ? K.fmt(b.time) + ' · dein Geist fährt mit' : 'heute für alle dieselbe Strecke'}</small></button><button class="btn" data-a="carrandom">Zufallsstrecke</button><button class="btn" data-a="go" data-v="carhow">So fährst du</button></section>${nav('home')}`;
+  home() {
+    const g = pref.mode, R = K.ranking(S, g), i = R.findIndex(r => r.user === me), top = R[0];
+    return `<header class="top"><h1>${GAMES[g].name}</h1><p class="lead">${GAMES[g].text}</p>${top ? `<div class="wx"><span>Highscore: ${esc(top.user)}, ${K.fmt(top.time)}</span></div>` : ''}</header><div class="grow"></div>
+    <section class="dock">${tabs(g, 'mode')}<button class="btn main" data-a="play">Spielen<small>${i < 0 ? 'noch keine eigene Bestleistung' : `deine Bestleistung: ${K.fmt(R[i].time)} · Platz ${i + 1}`}</small></button>
+    <div class="row">${g === 'klinge' ? '' : '<button class="btn" data-a="random">Zufallsstrecke</button>'}<button class="btn" data-a="go" data-v="${howPage[g]}">So geht’s</button></div>${store.pending ? `<p class="sm dim">Kein Netz: ${one(store.pending, 'Eintrag wird', 'Einträge werden')} später übertragen.</p>` : ''}</section>${nav('home')}`;
+  },
+  scores() {
+    const R = K.ranking(S, board);
+    return `<main class="page"><h2>Highscores</h2>${tabs(board, 'board')}${R.length ? `<div class="list">${R.map((r, i) => `<button class="li ${r.user === me ? 'me' : ''}" data-a="run" data-v="${esc(r.id)}" aria-label="Replay von ${esc(r.user)} ansehen"><span class="pl">${i + 1}</span>${sail(r.user)}<div><b>${esc(r.user)}</b><span class="dim sm">${detail(r)}</span></div><span class="pts num">${K.fmt(r.time)}</span><span class="see">▶</span></button>`).join('')}</div><p class="dim sm" style="margin-top:12px">Antippen zeigt das Replay.</p>${board !== 'klinge' && R.length > 1 ? '<div class="stack"><button class="btn" data-a="all">Alle gleichzeitig ansehen</button></div>' : ''}` : '<p class="dim" style="margin-top:14px">Noch kein Eintrag. Der erste Lauf ist automatisch der Highscore.</p>'}</main>${nav('scores')}`;
+  },
+  result(r) {
+    const R = K.ranking(S, r.game), pl = R.findIndex(x => x.user === me) + 1, x = r.extra, b = r.before, d = b ? Math.abs(r.time - b.time) : 0, long = GAMES[r.game].longer;
+    const head = !r.ranked ? 'Zufallsstrecke' : r.newBest ? (pl === 1 ? 'Neuer Highscore!' : `Neue Bestleistung, Platz ${pl}`) : `Du bleibst auf Platz ${pl}`;
+    const stats = r.game === 'schiff' ? [[x.jumps, 'Sprünge'], [num(x.air, 1) + ' s', 'längster Flug'], [x.vmax, 'km/h Spitze'], [x.hits, 'Crashs']] : r.game === 'auto' ? [[x.vmax, 'km/h Spitze'], [x.drifts, 'Turbos'], [x.hits, 'Crashs']] : [[x.kills, 'besiegt'], [x.streak, 'beste Serie'], [x.tips, 'Klingenspitze'], [x.wave, 'Wellen']];
+    const next = r.ranked && pl > 1 ? R[pl - 2] : null;
+    return `<main class="page"><p class="day" style="color:var(--gold);font-weight:700">${head}</p><p class="big">${K.fmt(r.time)}</p>${b ? `<p class="dim">${num(d, 2)} s ${long ? (r.newBest ? 'länger' : 'kürzer') : r.newBest ? 'schneller' : 'langsamer'} als deine ${r.newBest ? 'alte ' : ''}Bestleistung</p>` : ''}${x.by ? `<p class="dim">Zuletzt getroffen von: ${esc(x.by)}</p>` : ''}
+    <div class="stats">${stats.map(([n, t]) => `<div><b>${n}</b>${t}</div>`).join('')}</div>${next ? `<p>Als Nächstes: <b>${esc(next.user)}</b> mit ${K.fmt(next.time)}</p>` : ''}
+    <div class="stack"><button class="btn main" data-a="again">Noch mal</button><button class="btn" data-a="myreplay">Replay ansehen</button>${r.ranked ? '<button class="btn" data-a="scores">Highscores</button>' : '<button class="btn" data-a="random">Andere Zufallsstrecke</button>'}<button class="btn" data-a="go" data-v="home">Zur Spielauswahl</button></div></main>`;
+  },
+  how() {
+    return `<main class="page"><h2>Gold: drücken. Sonst: loslassen.</h2><div class="how"><canvas></canvas></div>
+    <p>Dein Finger macht das Schiff schwer. Schwer saust es den Wellenberg <b>hinunter</b>, kommt aber kaum wieder <b>hinauf</b>. Deshalb nur drücken, wo das Wasser golden ist.</p>
+    <p>${pref.steer === 'tilt' ? 'Zum Lenken kippst du das Handy nach links oder rechts.' : 'Zum Lenken wischst du mit dem linken Daumen, gedrückt wird mit dem rechten.'} Goldene Ringe geben Rückenwind, um Felsen fährst du herum oder springst darüber.</p>
+    <p class="dim sm">Am Computer: Pfeiltasten lenken, Leertaste drückt.</p>
+    <div class="stack"><button class="btn main" data-a="howgo" data-v="play">Ins Rennen</button><button class="btn" data-a="howgo" data-v="random">Erst üben<small>Zufallsstrecke, die ersten Wellen in Zeitlupe</small></button><button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
   },
   carhow() {
     return `<main class="page"><h2>Driften macht schnell</h2><p>Das Auto gibt von selbst Gas. Tempo baust du über die Kurven auf.</p>
@@ -256,131 +252,46 @@ const pages = {
     <h3>Gänge</h3><p>Jeder Turbo und jedes blaue Feld füllt die Ganganzeige. Jeder Gang hebt dein Höchsttempo dauerhaft an. Wer in die Leitplanke kracht, fällt zurück.</p>
     <h3>Nitro</h3><p>Driften füllt die Nitroflasche. Zünde sie auf der Geraden.</p>
     <p class="dim sm" style="margin-top:18px">Am Computer: Pfeiltasten lenken, Leertaste driftet, Pfeil hoch zündet Nitro.</p>
-    <div class="stack"><button class="btn main" data-a="car">Losfahren</button><button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
+    <div class="stack"><button class="btn main" data-a="play">Losfahren</button><button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
   },
-  carresult(r) {
-    const st = r.st, d = r.best ? r.time - r.best.time : 0;
-    return `<main class="page"><p class="day" style="color:var(--gold);font-weight:700">${r.newBest ? (r.best ? 'Neue Bestzeit' : 'Erste Zeit auf dieser Strecke') : 'Im Ziel'}</p><p class="big">${K.fmt(r.time)}</p>${r.best ? `<p class="dim">${num(Math.abs(d), 2)} s ${d < 0 ? 'schneller' : 'langsamer'} als ${K.fmt(r.best.time)}</p>` : ''}
-    <div class="stats"><div><b>${Math.round(st.vmax * 3.6)}</b>km/h Spitze</div><div><b>${st.drifts}</b>Turbos</div><div><b>${num(st.driftT)} s</b>im Drift</div><div><b>${st.hits}</b>${st.hits === 1 ? 'Crash' : 'Crashs'}</div></div>
-    <div class="stack"><button class="btn main" data-a="carrestart">Noch mal<small>gegen deinen Geist</small></button><button class="btn" data-a="carrandom">Zufallsstrecke</button><button class="btn" data-a="go" data-v="home">Zurück zum Start</button></div></main>`;
-  },
-  home() {
-    if (pref.mode === 'auto') return pages.carhome();
-    const w = S.worlds[today], tab = nav('home');
-    if (isOver()) return pages.champion();
-    if (!isOn()) {
-      const left = S.start ? 1 - today : 0;
-      return `<header class="top"><p class="day">${S.start ? (left === 1 ? 'Morgen geht es los' : `Noch ${left} Tage`) : 'Vor der Reise'}</p><h1>Sturmfahrt</h1><div class="wx">${practice ? `<span>${esc(practice.place.n)}</span>` + wxLine(practice.weather) : ''}</div></header><div class="grow"></div>
-      <section class="dock">${modeTabs()}<button class="btn main" data-a="practice">Übungsfahrt<small>zählt nicht</small></button>${S.start ? '' : '<button class="btn" data-a="go" data-v="more">Ersten Urlaubstag festlegen</button>'}</section>${tab}`;
-    }
-    if (!w) return `<header class="top"><p class="day">${dayName(today)} von ${CFG.DAYS}</p><h1>${worldNote ? 'Kein Empfang' : 'Wetter wird geholt …'}</h1></header><div class="grow"></div><section class="dock">${modeTabs()}${worldNote ? `<p class="warn">${worldNote}</p><button class="btn" data-a="retry">Noch mal versuchen</button>` : ''}<button class="btn" data-a="practice">Übungsfahrt</button></section>${tab}`;
-    const rank = K.dayRanking(S, today), left = CFG.TRIES - triesUsed(), mine = rank.find(e => e.user === me), sailed = new Set(rank.map(e => e.user));
-    const trap = S.traps[today + '|' + me], wish = S.wishes[today + '|' + me], fin = today === CFG.DAYS;
-    const others = Object.keys(S.players).filter(n => !sailed.has(n));
-    return `<header class="top"><p class="day">${fin ? 'Finale · doppelte Punkte' : `Tag ${today} von ${CFG.DAYS}`}</p><h1>${esc(w.place.n)}</h1><div class="wx">${wxLine(w.weather)}</div>${w.by ? `<p class="sm">Ausgesucht von ${esc(w.by)}</p>` : ''}${w.weather.dice ? '<p class="sm">Wetterdienst nicht erreichbar, Wetter ausgewürfelt</p>' : ''}</header><div class="grow"></div>
-    <section class="dock">${modeTabs()}<div class="crew">${rank.map(e => `<button data-a="run" data-v="${esc(e.run.id)}">${sail(e.user)}<span>${e.place}. ${esc(e.user)}</span><span class="dim num">${K.fmt(e.run.time)}</span></button>`).join('')}${others.map(n => `<button class="off" data-a="noop">${sail(n)}<span>${esc(n)}</span><span class="dim">noch nicht</span></button>`).join('')}</div>
-    <button class="btn main" data-a="race" ${left > 0 ? '' : 'disabled'}>${left > 0 ? (mine ? 'Noch mal ablegen' : 'Ablegen') : 'Für heute gefahren'}<small>${left > 0 ? `${left} ${left === 1 ? 'Versuch' : 'Versuche'} übrig` : 'Morgen gibt es eine neue Strecke'}</small></button>
-    ${mine && !fin ? `<button class="task ${trap ? 'done' : ''}" data-a="go" data-v="trap"><i>${trap ? K.TRAPS[trap.type].icon : '🪤'}</i><div><b>${trap ? 'Falle liegt bereit' : 'Falle für morgen legen'}</b><span class="dim sm">${trap ? 'Bis zum Tagesende änderbar' : 'Wer hineinfährt, bringt dir einen Punkt'}</span></div></button>
-    <button class="task ${wish ? 'done' : ''}" data-a="go" data-v="wish"><i>🧭</i><div><b>${wish ? 'Wunschziel: ' + esc(wish.n) : 'Wunschziel für morgen'}</b><span class="dim sm">Gilt, wenn du heute gewinnst</span></div></button>` : `<button class="btn" data-a="practice">Übungsfahrt</button>`}
-    ${store.pending ? `<p class="sm dim">Kein Netz: ${store.pending} ${store.pending === 1 ? 'Eintrag wird' : 'Einträge werden'} später übertragen.</p>` : ''}</section>${tab}`;
-  },
-  champion() {
-    const T = K.standings(S, CFG.DAYS), t = T[0], P = [T[1], T[0], T[2]];
-    return `<header class="top"><p class="day">Die Fahrt ist zu Ende</p><h1>${t ? esc(t.user) + ' ist Jarl der Nordsee' : 'Sturmfahrt'}</h1></header><div class="grow"></div><section class="dock">${modeTabs()}<div class="podium">${P.map((e, i) => (e ? `<div class="p${[2, 1, 3][i]}">${sail(e.user)}<b>${esc(e.user)}</b><span class="num">${e.sum} Punkte</span><div class="bar">${[2, 1, 3][i]}</div></div>` : '')).join('')}</div><button class="btn main" data-a="regatta" data-v="${CFG.DAYS}">Finale ansehen</button><button class="btn" data-a="practice">Übungsfahrt</button></section>${nav('home')}`;
-  },
-  brief() {
-    const y = today - 1, R = K.dayRanking(S, y), P = [R[1], R[0], R[2]], mine = R.find(e => e.user === me), hits = clipsOf(y, c => c.by === me && c.user !== me), vic = [...new Set(hits.map(h => h.user))], w = S.worlds[today];
-    return `<main class="page"><h2>${esc(R[0].user)} gewinnt ${dayName(y)}</h2><p class="dim">${mine ? `Du bist ${mine.place}. geworden: ${mine.race + mine.trap} Punkte.` : 'Du warst nicht dabei. Heute gibt es neue Punkte.'}</p>
-    <div class="podium">${P.map((e, i) => (e ? `<div class="p${[2, 1, 3][i]}">${sail(e.user)}<b>${esc(e.user)}</b><span class="num sm">${K.fmt(e.run.time)}</span><div class="bar">${[2, 1, 3][i]}</div></div>` : '')).join('')}</div>
-    ${vic.length ? `<h3>Deine Falle hat zugeschlagen</h3><p>${esc(vic.join(', '))} ${vic.length > 1 ? 'sind' : 'ist'} hineingefahren.</p><div class="stack"><button class="btn" data-a="mytrap" data-v="${y}">Crashs ansehen</button></div>` : ''}
-    <h3>Heute: ${w ? esc(w.place.n) : 'wird geladen'}</h3>${w ? `<div class="wx">${wxLine(w.weather)}</div><p class="dim" style="margin-top:8px">${w.by ? `Wunschziel von ${esc(w.by)}. ` : ''}${w.traps.length === 1 ? "Eine Falle wartet" : w.traps.length ? w.traps.length + " Fallen warten" : "Keine Fallen warten"} auf der Strecke.${w.kraken === me ? ' Du warst gestern Letzter und darfst heute den Kraken legen.' : ''}</p>` : ''}
-    <div class="stack"><button class="btn main" data-a="briefok">In den Hafen</button><button class="btn" data-a="regatta" data-v="${y}">Regatta von gestern ansehen</button></div></main>`;
-  },
-  result(r) {
-    const st = r.st, left = CFG.TRIES - triesUsed(), mine = r.ranked && myRun(today), traps = st.hits.map(([id]) => r.course.obs.find(o => o.id === id)).filter(o => o?.trap && o.by !== me);
-    return `<main class="page"><p class="day" style="color:var(--gold);font-weight:700">${r.ranked ? (r.newBest ? 'Neue Tagesbestzeit' : mine ? `Heute auf Platz ${mine.place}` : '') : 'Übungsfahrt'}</p><p class="big">${K.fmt(st.t)}</p>${r.ranked && mine && mine.run.time < +st.t.toFixed(2) ? `<p class="dim">Deine beste Zeit heute: ${K.fmt(mine.run.time)}</p>` : ''}
-    <div class="stats"><div><b>${st.jumps}</b>Sprünge</div><div><b>${num(st.bestAir, 1)} s</b>längster Flug</div><div><b>${Math.round(st.vmax * 3.6)}</b>km/h Spitze</div></div>
-    ${traps.map(o => `<div class="msg">Flaschenpost von ${esc(o.by)} (${K.TRAPS[o.type].name})<q>${esc(o.msg || 'Gluck, gluck.')}</q></div>`).join('')}
-    <div class="stack">${r.ranked ? (left > 0 ? `<button class="btn main" data-a="race">Noch mal<small>${left} ${left === 1 ? 'Versuch' : 'Versuche'} übrig</small></button>` : '') : '<button class="btn main" data-a="practice">Noch mal üben</button>'}
-    ${r.ranked && today < CFG.DAYS ? '<button class="btn" data-a="go" data-v="trap">Falle für morgen legen</button><button class="btn" data-a="go" data-v="wish">Wunschziel für morgen</button>' : ''}
-    <button class="btn" data-a="myreplay">Meine Fahrt ansehen</button><button class="btn" data-a="go" data-v="home">In den Hafen</button></div></main>`;
-  },
-  table() {
-    const T = K.standings(S, Math.min(today, CFG.DAYS)), d = sel.day || Math.max(1, Math.min(today, CFG.DAYS)), R = K.dayRanking(S, d), n = Math.max(0, Math.min(today, CFG.DAYS));
-    if (!T.length) return `<main class="page"><h2>Wertung</h2><p class="dim">Hier steht die Rangliste, sobald der Erste ein Tagesrennen gefahren ist.</p></main>${nav('table')}`;
-    return `<main class="page"><h2>Gesamtwertung</h2><p class="dim sm">${isOn() ? 'Heute ist noch vorläufig.' : ''}</p><div class="list">${T.map((t, i) => `<div class="li ${t.user === me ? 'me' : ''}"><span class="pl">${i + 1}</span>${sail(t.user)}<div><b>${esc(t.user)}</b><div class="days num">${Array.from({ length: CFG.DAYS }, (_, k) => { const v = t.days[k + 1]; return `<span class="${v == null ? 'z' : K.dayRanking(S, k + 1)[0]?.user === t.user ? 'w' : ''}">${v ?? (k < n ? '–' : '·')}</span>`; }).join('')}</div></div><span class="pts">${t.sum}</span></div>`).join('')}</div>
-    <h3>Tageswertung</h3><div class="chips">${Array.from({ length: n }, (_, i) => `<button class="chip ${i + 1 === d ? 'on' : ''}" data-a="day" data-v="${i + 1}">${dayName(i + 1)}</button>`).join('')}</div>
-    <p class="dim sm" style="margin-top:10px">${S.worlds[d] ? esc(S.worlds[d].place.n) + ' · Wind ' + S.worlds[d].weather.wind + ' km/h' : ''}</p><div class="list">${R.map(runLi).join('') || '<p class="dim">Niemand gefahren.</p>'}</div></main>${nav('table')}`;
-  },
-  replays() {
-    const n = Math.max(0, Math.min(today, CFG.DAYS)), d = sel.day || Math.max(1, n), runs = S.runs.filter(r => r.day === d).sort((a, b) => a.time - b.time), c = clipsOf(d).length;
-    return `<main class="page"><h2>Replays</h2>${n ? `<div class="chips">${Array.from({ length: n }, (_, i) => `<button class="chip ${i + 1 === d ? 'on' : ''}" data-a="day" data-v="${i + 1}">${dayName(i + 1)}</button>`).join('')}</div>` : ''}
-    ${runs.length ? `<div class="stack"><button class="btn main" data-a="regatta" data-v="${d}">Regatta<small>alle Bestfahrten gleichzeitig</small></button><button class="btn" data-a="clips" data-v="${d}" ${c ? '' : 'disabled'}>Crash-Film (${c})</button></div><h3>Einzelne Fahrten</h3><div class="list">${runs.map(r => `<button class="li ${r.user === me ? 'me' : ''}" data-a="run" data-v="${esc(r.id)}">${sail(r.user)}<div><b>${esc(r.user)}</b><span class="dim sm">${r.jumps} Sprünge, ${r.hits.length} ${r.hits.length === 1 ? 'Crash' : 'Crashs'}</span></div><span class="pts num">${K.fmt(r.time)}</span></button>`).join('')}</div>` : '<p class="dim" style="margin-top:14px">Noch keine Fahrten. Jede gewertete Fahrt landet automatisch hier.</p>'}</main>${nav('replays')}`;
-  },
-  trap() {
-    const cur = S.traps[today + '|' + me], t = (sel.trap ||= cur ? { ...cur } : { type: 'riff', s: 0, x: 0, msg: '' }), kr = S.worlds[today]?.kraken === me;
-    return `<main class="page"><h2>Falle für morgen</h2><p class="dim">Tippe auf die Karte. Es fahren alle daran vorbei, auch du. Im Finale kommt sie noch einmal.</p>
-    <div class="types">${Object.entries(K.TRAPS).map(([k, v]) => `<button data-a="ttype" data-v="${k}" class="${t.type === k ? 'on' : ''}" ${k === 'kraken' && !kr ? 'disabled' : ''}><i>${v.icon}</i>${v.name}</button>`).join('')}</div>
-    <p class="sm" style="margin-top:8px">${K.TRAPS[t.type].text}${kr ? '' : ' <span class="dim">Den Kraken bekommt, wer am Vortag Letzter war.</span>'}</p>
-    <div class="map"><canvas></canvas></div><label class="l" for="mg">Flaschenpost für dein Opfer</label><input class="field" id="mg" maxlength="80" autocomplete="off" value="${esc(t.msg)}" placeholder="z. B. Grüße vom Meeresgrund!">
-    <div class="stack"><button class="btn main" data-a="savetrap" ${t.s ? '' : 'disabled'}>${t.s ? 'Falle legen' : 'Erst auf die Karte tippen'}</button><button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
-  },
-  wish() {
-    const cur = S.wishes[today + '|' + me], li = (p, i, w, k) => `<button class="li ${cur?.n === p.n ? 'me' : ''}" data-a="${k}" data-v="${i}"><div><b>${esc(p.n)}</b><span class="dim sm">${w ? `${wxText(w)}, ${num(w.temp)} °C${w.wave != null ? `, Wellen ${num(w.wave, 1)} m` : ''}` : sel.wxFail ? 'Vorhersage nicht erreichbar' : 'Vorhersage lädt …'}</span></div>${w ? `<span class="pts">${num(w.wind)}<small class="sm dim"> km/h</small></span>` : ''}</button>`;
-    return `<main class="page"><h2>Wohin morgen?</h2><p class="dim">Gewinnst du heute, fahren morgen alle hier, mit dem echten Wetter dieses Ortes. Du siehst die Vorhersage für morgen Mittag.</p>
-    <label class="l" for="qs">Beliebigen Ort suchen</label><div class="row"><input class="field" id="qs" autocomplete="off" placeholder="z. B. Buxtehude" value="${esc(sel.q || '')}" enterkeyhint="search"><button class="btn" data-a="search" style="flex:0 0 100px">Suchen</button></div>
-    ${sel.found ? `<div class="list">${sel.found.map((p, i) => li(p, i, sel.foundW?.[i], 'found')).join('') || '<p class="dim">Nichts gefunden.</p>'}</div>` : ''}
-    <h3>Seegebiete nach Wind</h3><div class="list">${PLACES.map((p, i) => [p, i, sel.places?.[i]]).sort((a, b) => (b[2]?.wind ?? 0) - (a[2]?.wind ?? 0)).map(([p, i, w]) => li(p, i, w, 'place')).join('')}</div><div class="stack"><button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
-  },
-  how() {
-    const n = sel.next;
-    return `<main class="page"><h2>Gold: drücken. Sonst: loslassen.</h2><div class="how"><canvas></canvas></div>
-    <p>Dein Finger macht das Schiff schwer. Schwer saust es den Wellenberg <b>hinunter</b>, kommt aber kaum wieder <b>hinauf</b>. Deshalb nur drücken, wo das Wasser golden ist.</p>
-    <p>${pref.steer === 'tilt' ? 'Zum Lenken kippst du das Handy nach links oder rechts.' : 'Zum Lenken wischst du mit dem linken Daumen, gedrückt wird mit dem rechten.'}</p>
-    <div class="stack">${n === 'race' ? '<button class="btn main" data-a="howgo" data-v="practice">Erst mal üben<small>kostet keinen Versuch</small></button><button class="btn" data-a="howgo" data-v="race">Direkt ins Tagesrennen</button>' : '<button class="btn main" data-a="howgo" data-v="practice">Ausprobieren<small>die ersten Wellen in Zeitlupe</small></button>'}<button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
+  klingehow() {
+    return `<main class="page"><h2>Triff sauber, werde schneller</h2><p>Von allen Seiten steigen Gegner aus dem Meer. Halte so lange durch, wie du kannst.</p>
+    <h3>Steuerung</h3><p>${input.isTouch() ? 'Links ziehen zum Laufen, rechts tippen zum Zuschlagen. Der Hieb geht automatisch auf den nächsten Gegner, auf den richtigen Moment kommt es an.' : 'WASD oder Pfeiltasten zum Laufen, Mausklick oder Leertaste zum Zuschlagen. Der Hieb geht zum Mauszeiger.'} Er deckt ein Drittel des Kreises um dich ab und trifft alle Gegner darin.</p>
+    <h3>Klingenspitze</h3><p>Triffst du mit der äußeren Spitze des Schwerts, zählt es doppelt: für den Schaden und für die Serie.</p>
+    <h3>Serie</h3><p>Jeder Treffer erhöht sie. Mit jeder Rauschstufe läufst und schlägst du schneller und weiter. Ein Schlag ins Leere halbiert die Serie, ein Treffer gegen dich beendet sie.</p>
+    <h3>Boni</h3><p>Leuchtet <b>Wirbelschlag</b>, trifft dein nächster Hieb rundherum. Lange Serien bringen außerdem Herzen zurück.</p>
+    <h3>Gegner</h3><p>Wer rot aufleuchtet, greift gleich an. Wölfe springen, Schilde brauchen einen Schlag extra, Pfeile kannst du aus der Luft schlagen, und vor dem Troll läufst du besser aus dem roten Kreis.</p>
+    <div class="stack"><button class="btn main" data-a="play">Kämpfen</button><button class="btn" data-a="go" data-v="home">Zurück</button></div></main>`;
   },
   more() {
     return `<main class="page"><h2>Mehr</h2>${store.mode === 'local' ? '<p class="warn">Noch keine Google-Tabelle verbunden. Ergebnisse bleiben auf diesem Handy.</p>' : store.mode === 'demo' ? '<p class="warn">Das ist die Demo mit erfundener Crew. Nichts wird gespeichert.</p>' : ''}
-    <div class="list"><button class="li" data-a="ship">${sail(me)}<div><b>${esc(me)}</b><span class="dim sm">Segel ändern</span></div></button></div>
-    <h3>Steuerung</h3><div class="row"><button class="chip ${pref.steer === 'tilt' ? 'on' : ''}" data-a="steer" data-v="tilt">Handy kippen</button><button class="chip ${pref.steer === 'touch' ? 'on' : ''}" data-a="steer" data-v="touch">Linker Daumen</button></div>
+    <div class="list"><button class="li" data-a="ship">${sail(me)}<div><b>${esc(me)}</b><span class="dim sm">Farbe und Wappen ändern</span></div></button></div>
+    <h3>Lenken bei Schiff und Auto</h3><div class="row"><button class="chip ${pref.steer === 'tilt' ? 'on' : ''}" data-a="steer" data-v="tilt">Handy kippen</button><button class="chip ${pref.steer === 'touch' ? 'on' : ''}" data-a="steer" data-v="touch">Linker Daumen</button></div>
     ${pref.steer === 'tilt' ? `<label class="l">Empfindlichkeit</label><div class="row">${[[0.7, 'ruhig'], [1, 'normal'], [1.5, 'flott']].map(([v, n]) => `<button class="chip ${pref.sens === v ? 'on' : ''}" data-a="sens" data-v="${v}">${n}</button>`).join('')}</div>` : ''}
-    <div class="stack"><button class="btn" data-a="mute">Ton ${pref.mute ? 'einschalten' : 'ausschalten'}</button><button class="btn" data-a="practice">Übungsfahrt</button></div>
-    <h3>Erster Urlaubstag</h3><p class="dim sm">Gilt für alle. Das Spiel läuft ab dann ${CFG.DAYS} Tage, ein neuer Tag beginnt um ${CFG.DAY_STARTS_AT} Uhr.</p>${CFG.START && !DEMO ? `<p>${CFG.START.split('-').reverse().join('.')}</p>` : today >= 1 && S.runs.length ? `<p style="margin-top:6px">${S.start.split('-').reverse().join('.')} (steht fest, das Rennen läuft)</p>` : `<div class="row" style="margin-top:10px"><input type="date" class="field" id="sd" value="${esc(S.start || '')}"><button class="btn" data-a="savestart" style="flex:0 0 120px">Festlegen</button></div>`}
-    <h3>So geht es</h3><p>Ist das Wasser unter deinem Schiff golden, drück mit dem Finger aufs Display. Ist es nicht golden, nimm ihn weg. Mehr musst du für den Anfang nicht wissen.</p><p>Warum das hilft: Drücken macht dein Schiff schwer. Schwer rollt es schneller den Wellenberg hinunter, kommt aber schlechter den nächsten hinauf. Mit genug Schwung springst du oben ab.</p><div class="stack"><button class="btn" data-a="go" data-v="how">Animation ansehen</button><button class="btn" data-a="gold">Goldene Wellen ${pref.gold ? 'ausschalten' : 'einschalten'}</button></div><p style="margin-top:14px">Goldene Ringe geben Rückenwind, um Felsen fährst du herum oder springst darüber.</p><p>Wind und Wellen sind für alle den ganzen Tag gleich. Himmel und Licht zeigen, wie es am Ort gerade wirklich aussieht.</p>
-    <p>Punkte nach Tagesplatz: ${CFG.POINTS.join(', ')}. Jedes Opfer deiner Falle bringt ${CFG.TRAP_POINT} Punkt, höchstens ${CFG.TRAP_MAX} am Tag. Im Finale zählt alles doppelt. Wer nicht fährt, bekommt keine Punkte.</p>
-    <p class="dim sm" style="margin-top:20px">Wetterdaten: Open-Meteo.com (CC BY 4.0) · 3D: three.js</p>${store.mode !== 'demo' ? '<div class="stack"><button class="btn" data-a="demo">Demo mit erfundener Crew ansehen</button></div>' : '<div class="stack"><button class="btn" data-a="undemo">Demo verlassen</button></div>'}</main>${nav('more')}`;
+    <div class="stack"><button class="btn" data-a="mute">Ton ${pref.mute ? 'einschalten' : 'ausschalten'}</button><button class="btn" data-a="gold">Goldene Wellen ${pref.gold ? 'ausschalten' : 'einschalten'}</button></div>
+    <h3>Highscores</h3><p>Es zählt dein bester Lauf je Spiel, du kannst beliebig oft antreten. Schiff und Auto fahren dafür immer dieselbe Strecke bei gleichem Wetter. Zufallsstrecken sind nur zum Spaß.</p>
+    <p class="dim sm" style="margin-top:20px">3D: three.js</p><div class="stack">${store.mode !== 'demo' ? '<button class="btn" data-a="demo">Demo mit erfundener Crew ansehen</button>' : '<button class="btn" data-a="undemo">Demo verlassen</button>'}</div></main>${nav('more')}`;
   },
 };
 
 const syncMute = () => { audio.mute(pref.mute); const b = $('#snd'); b.textContent = pref.mute ? '🔇' : '🔊'; b.setAttribute('aria-label', pref.mute ? 'Ton einschalten' : 'Ton ausschalten'); };
-let lastArg;
 function show(v, arg) {
-  view = v; if (arg !== undefined) lastArg = arg; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
-  ui.innerHTML = pages[v](arg ?? lastArg); hud.hidden = true;
+  view = v; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
+  ui.innerHTML = pages[v](arg); hud.hidden = true;
   if (same && y) ui.querySelector('.page').scrollTop = y;
-  if (v === 'trap') drawMap(); if (v === 'how') howAnim(); if (v === 'wish' && !sel.places) loadWish();
-  if (v !== 'result' && v !== 'carresult' && !(scene instanceof Idle || scene instanceof CarIdle)) toHarbor(); else if (v === 'home') toHarbor();
+  if (v === 'how') howAnim(); if (v !== 'result') backdrop();
 }
-let harborKey;
-async function toHarbor() {
-  const w = isOn() ? S.worlds[today] : null, world = w || practice || { place: CFG.FIRST_PLACE, weather: { wind: 25, code: 2, temp: 9, cloud: 40, wave: 1.2, period: 6 } };
-  const p = player(me), auto = pref.mode === 'auto', key = [auto && carDaily(), world.place.n, world.weather.wind, me, p.color, p.emblem].join(); if ((scene instanceof Idle || scene instanceof CarIdle) && key === harborKey) return; harborKey = key; scene = auto ? new CarIdle(carCtx(), carWorld(), carDaily()) : new Idle(world);
+let backKey;
+function backdrop() {
+  const p = player(me), g = pref.mode, key = [g, me, p.color, p.emblem].join(); if (scene?.idle && key === backKey) return; backKey = key; audio.engine(0);
+  scene = null; scene = g === 'schiff' ? new Idle(WORLDS.schiff) : g === 'auto' ? new CarIdle(ctx('auto'), WORLDS.auto, SEEDS.auto) : new FightIdle(ctx('klinge'));
 }
-async function reload() { await store.sync(); await afterSync(); }
-async function afterSync() {
-  refresh(); await ensureWorld(); refresh(); if (!isOn() && !practice) await practiceWorld();
-  if (view === 'home') { if (pref.mode !== 'auto' && me && isOn() && today > 1 && S.worlds[today] && K.dayRanking(S, today - 1).length && local.get(PK + 'brief', '') !== S.start + today) show('brief'); else show('home'); } else if (['table', 'replays'].includes(view)) show(view);
-}
-async function loadWish() {
-  const date = new Date(Date.parse(K.dateKey()) + 864e5).toISOString().slice(0, 10);
-  try { sel.places = await forecast(PLACES, date); } catch { sel.wxFail = true; }
-  if (view === 'wish') show('wish');
-}
+async function reload() { await store.sync(); refresh(); if (view === 'home' || view === 'scores') show(view); }
 
 /* Erklärung: Seitenansicht mit derselben Physik wie im Rennen */
 function howAnim() {
   const c = ui.querySelector('.how canvas'), W = c.parentNode.clientWidth, H = 300, D = Math.min(devicePixelRatio || 1, 2), g = c.getContext('2d'); c.width = W * D; c.height = H * D; c.style.height = H + 'px';
-  const course = { ...K.makeCourse({ weather: { wind: 25, wave: 1.6, period: 7 }, traps: [] }, 'lehre', 1), obs: [], boosts: [], len: 1e9 }; course.waves = course.waves.slice(0, 1);
+  const course = { ...K.makeCourse({ weather: { wind: 25, wave: 1.6, period: 7 } }, 'lehre'), obs: [], boosts: [], len: 1e9 }; course.waves = course.waves.slice(0, 1);
   const st = K.newState(course), sx = W / 95, sy = 9, Y = h => 150 - h * sy, S0 = 30; let last = performance.now(), acc = 0, down = false;
   const hs = s => K.wave(course.waves, 0, s, st.t).hs;
   const loop = now => {
@@ -398,92 +309,52 @@ function howAnim() {
   }; requestAnimationFrame(loop);
 }
 
-/* Karte der morgigen Strecke zum Fallenlegen */
-function drawMap() {
-  const box = ui.querySelector('.map'), c = box.querySelector('canvas'), day = Math.min(today + 1, CFG.DAYS), lay = K.layout(String(day), day), sc = lay.len / CFG.LENGTH;
-  const Wd = box.clientWidth, H = 1900, D = Math.min(devicePixelRatio || 1, 2), g = c.getContext('2d'); c.width = Wd * D; c.height = H * D; c.style.height = H + 'px'; g.scale(D, D);
-  const X = x => Wd / 2 + (x / (K.WIDTH + 5)) * Wd / 2, Y = s => H - 30 - (s / CFG.LENGTH) * (H - 60), kx = Wd / 2 / (K.WIDTH + 5);
-  const t = sel.trap;
-  const draw = () => {
-    g.fillStyle = '#0f465c'; g.fillRect(0, 0, Wd, H); g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 2;
-    for (let y = 0; y < H; y += 26) { g.beginPath(); for (let x = 0; x <= Wd; x += 8) g.lineTo(x, y + Math.sin(x / 26 + y) * 4); g.stroke(); }
-    g.fillStyle = 'rgba(5,22,33,.5)'; g.fillRect(0, Y(K.TRAP_MIN_S), Wd, H); g.fillRect(0, 0, Wd, Y(CFG.LENGTH - K.TRAP_END_GAP));
-    g.fillStyle = '#eef7fa'; g.font = '700 17px system-ui'; g.textAlign = 'center'; g.fillText('Start', Wd / 2, H - 12); g.fillText('Ziel', Wd / 2, 26); g.font = '600 13px system-ui'; g.textAlign = 'left';
-    for (let m = 250; m < CFG.LENGTH; m += 250) { g.fillStyle = 'rgba(238,247,250,.6)'; g.fillText(Math.round(m * sc) + ' m', 8, Y(m) - 4); g.fillRect(0, Y(m), 40, 1); }
-    for (const b of lay.boosts) { g.strokeStyle = '#ffc83d'; g.lineWidth = 3; g.beginPath(); g.arc(X(b.x), Y(b.s / sc), 7, 0, 7); g.stroke(); }
-    for (const o of lay.obs) { g.fillStyle = '#8d979c'; g.beginPath(); g.arc(X(o.x), Y(o.s / sc), o.r * kx, 0, 7); g.fill(); g.fillStyle = '#c3cbce'; g.beginPath(); g.arc(X(o.x) - 2, Y(o.s / sc) - 3, o.r * kx * 0.5, 0, 7); g.fill(); }
-    if (t.s) { const r = K.TRAPS[t.type].r * kx; g.fillStyle = 'rgba(229,64,47,.45)'; g.strokeStyle = '#fff'; g.beginPath(); g.arc(X(t.x), Y(t.s), Math.max(r, 14), 0, 7); g.fill(); g.stroke(); g.font = '28px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(K.TRAPS[t.type].icon, X(t.x), Y(t.s) + 1); g.textBaseline = 'alphabetic'; }
-  };
-  draw(); box.scrollTop = sel.mapY ?? (t.s ? Y(t.s) - box.clientHeight / 2 : H - box.clientHeight - 190); box.onscroll = () => { sel.mapY = box.scrollTop; };
-  c.onclick = e => {
-    const r = c.getBoundingClientRect(), s = ((H - 30 - (e.clientY - r.top)) / (H - 60)) * CFG.LENGTH, x = ((e.clientX - r.left - Wd / 2) / (Wd / 2)) * (K.WIDTH + 5);
-    if (s < K.TRAP_MIN_S || s > CFG.LENGTH - K.TRAP_END_GAP) return toast('Direkt an Start und Ziel sind Fallen verboten.');
-    t.s = Math.round(s); t.x = Math.round(Math.max(-24, Math.min(24, x)) * 10) / 10; draw(); const b = ui.querySelector('[data-a=savetrap]'); b.disabled = false; b.textContent = 'Falle legen';
-  };
-}
-
 /* ---------- Aktionen ---------- */
 const act = {
-  noop() {},
+  go(v) { draft = null; show(v); if ((v === 'home' || v === 'scores') && store.mode === 'api') reload(); },
+  mode(v) { pref.mode = board = v; savePref(); show('home'); },
+  board(v) { board = v; show('scores'); },
+  scores() { board = pref.mode; act.go('scores'); },
+  play() { if (pref.mode === 'schiff' && !pref.how) return show('how'); return play(pref.mode); },
+  random() { return play(pref.mode, randomCourse()); },
   howgo(v) { pref.how = true; savePref(); act[v](); },
-  gold() { pref.gold = !pref.gold; savePref(); show('more'); },
-  go(v) { sel.day = 0; sel.trap = null; sel.mapY = undefined; show(v); if (v === 'home' && store.mode === 'api') reload(); },
-  async race() { if (act.lock) return; act.lock = true; try { refresh(); if (!S.worlds[today]) return afterSync(); if (!pref.how) { sel.next = 'race'; return show('how'); } await startRace(true); } finally { act.lock = false; } },
-  async practice() { if (act.lock) return; act.lock = true; try { if (!pref.how) { sel.next = 'practice'; return show('how'); } await startRace(false); } finally { act.lock = false; } },
-  mode(v) { pref.mode = v; savePref(); show('home'); },
-  car() { return startCar(carDaily()); },
-  carrandom() { return startCar('auto-z' + Math.floor(Math.random() * 1e6)); },
-  carrestart() { return startCar(scene?.seed || carDaily()); },
+  again() { return play(scene.game, scene.course0); },
   pause() { scene.pause?.(); },
   resume() { ui.innerHTML = ''; scene.paused = false; },
-  quit() { audio.engine(0); hud.hidden = true; scene = null; harborKey = ''; show('home'); },
-  retry() { worldNote = ''; show('home'); reload(); },
-  briefok() { local.set(PK + 'brief', S.start + today); show('home'); },
-  day(v) { sel.day = +v; show(view); },
-  run(v) { const r = S.runs.find(x => x.id === v); if (r) openReplay(r.day, [r], { back: view }); },
-  regatta(v) { const R = K.dayRanking(S, +v); if (R.length) openReplay(+v, R.map(e => e.run), { follow: R.some(e => e.user === me) ? me : R[0].user, back: view }); },
-  clips(v) { openClips(+v, undefined, view); },
-  mytrap(v) { openClips(+v, c => c.by === me && c.user !== me, view); },
-  myreplay() { const r = scene; if (r.ranked) openReplay(r.day, [S.runs.find(x => x.id === r.row.id)], { back: 'home' }); else { view = 'replay'; scene = new Replay(r.world, r.seed, r.day, [r.practiceRun], { back: 'home' }); } },
-  rclose() { const b = scene.opts.back || 'replays'; scene = null; harborKey = ''; show(b === 'result' ? 'home' : b); },
-  rplay() { if (!scene.playing && scene.t >= scene.end) scene.t = 0; scene.playing = !scene.playing; scene.ui(); },
+  quit() { show('home'); },
+  run(v) { const r = S.runs.find(x => x.id === v); if (r) return openReplay(r.game, [r], 'scores'); },
+  all() { return openReplay(board, K.ranking(S, board).slice(0, 8), 'scores'); },
+  myreplay() { const r = scene; return openReplay(r.game, [r.run], r, r.course0); },
+  rclose() { const b = scene.back; audio.engine(0); if (b === 'scores') return show(b); show('result', (scene = b)); },
+  rplay() { const p = scene.pl; if (!scene.playing && p.t >= p.end - 0.02) p.seek(0); scene.playing = !scene.playing; scene.ui(); },
   rspeed() { scene.speed = { 0.5: 1, 1: 2, 2: 4, 4: 0.5 }[scene.speed]; scene.ui(); },
-  rcam() { scene.cam = scene.cam === 'chase' ? 'side' : 'chase'; },
-  rfollow(v) { scene.f = +v; scene.ui(); },
-  rclip(v) { const n = scene.clips.length; scene.clip((scene.ci + +v + n) % n); },
-  ttype(v) { sel.trap.type = v; show('trap'); },
-  savetrap() { const { type, s, x, msg } = sel.trap; store.add('trap', today, me, { type, s, x, msg: (msg || '').trim().slice(0, 80) }); refresh(); sel.trap = null; toast('Falle liegt. Morgen wird es lustig.'); show('home'); },
-  place(v) { act.wishSet(PLACES[+v]); }, found(v) { act.wishSet(sel.found[+v]); },
-  wishSet(p) { store.add('wish', today, me, p); refresh(); toast(`Gewinnst du, geht es morgen nach ${p.n}.`); show('home'); },
-  async search() { const q = $('#qs').value.trim(); if (!q) return; sel.q = q; try { sel.found = await findPlace(q); sel.foundW = null; show('wish'); const date = new Date(Date.parse(K.dateKey()) + 864e5).toISOString().slice(0, 10); if (sel.found.length) { sel.foundW = await forecast(sel.found, date).catch(() => null); if (view === 'wish') show('wish'); } } catch { toast('Suche gerade nicht erreichbar.'); } },
-  ship() { sel.me = null; show('hello'); },
-  color(v) { sel.me.name = $('#nm').value; sel.me.color = v; show('hello'); }, emblem(v) { sel.me.name = $('#nm').value; sel.me.emblem = v; show('hello'); },
+  rcam() { scene.pl.cam = scene.pl.cam === 'chase' ? 'side' : 'chase'; },
+  rfollow(v) { scene.f = scene.pl.f = +v; scene.ui(); },
+  gold() { pref.gold = !pref.gold; savePref(); show('more'); },
+  ship() { draft = null; show('hello'); },
+  color(v) { draft.name = $('#nm').value; draft.color = v; show('hello'); }, emblem(v) { draft.name = $('#nm').value; draft.emblem = v; show('hello'); },
   saveme() {
-    const n = me || $('#nm').value.trim().replace(/\s+/g, ' ').replace(/^[=+\-@']+/, '').slice(0, 14); if (!n) return toast('Dein Schiff braucht einen Kapitän. Wie heißt du?');
+    const n = me || $('#nm').value.trim().replace(/\s+/g, ' ').replace(/^[=+\-@']+/, '').slice(0, 14); if (!n) return toast('Wie heißt du?');
     const known = Object.keys(S.players).find(p => p.toLowerCase() === n.toLowerCase());
-    if (!me && known && !confirm(`${known} ist schon an Bord. Bist du das?`)) return;
-    me = me || known || n; if (!DEMO) local.set(PK + 'me', me); store.add('player', 0, me, { color: sel.me.color, emblem: sel.me.emblem }); sel.me = null; refresh(); harborKey = ''; show('home'); afterSync();
+    if (!me && known && !confirm(`${known} spielt schon mit. Bist du das?`)) return;
+    me = me || known || n; if (!DEMO) local.set(PK + 'me', me); store.add('player', me, { color: draft.color, emblem: draft.emblem }); draft = null; refresh(); show('home');
   },
   steer(v) { pref.steer = v; savePref(); show('more'); if (v === 'tilt') input.askTilt(); }, sens(v) { pref.sens = +v; savePref(); show('more'); },
   mute() { pref.mute = !pref.mute; savePref(); audio.unlock(); syncMute(); $('#snd').blur(); if (view === 'more') show('more'); },
-  savestart() { const d = $('#sd').value; if (!d) return toast('Bitte ein Datum wählen.'); store.add('start', 0, me, { date: d }); refresh(); toast('Festgelegt. Leinen los!'); show('home'); afterSync(); },
   demo() { location.search = '?demo'; }, undemo() { location.search = ''; },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; act[b.dataset.a]?.(b.dataset.v); });
-document.addEventListener('input', e => { if (e.target.id === 'mg' && sel.trap) sel.trap.msg = e.target.value; });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'qs') act.search(); });
 
 /* ---------- Start ---------- */
 async function boot() {
   try { gfx = new World($('#c')); } catch (e) { console.error(e); ui.innerHTML = '<p class="boot">Dieser Browser kann leider kein 3D anzeigen.</p>'; return; }
   gfx.onThunder = () => audio.thunder(); syncMute();
-  if (DEMO) { fillDemo(store, Math.max(1, Math.min(8, +params.get('demo') || 4)), me); }
+  if (DEMO) fillDemo(store, WORLDS, me);
   refresh(); store.onchange = () => { refresh(); if (view === 'home') show('home'); };
   if (!me) { show('hello'); store.sync().then(refresh); } else { show('home'); reload(); }
   let last = performance.now();
   const loop = now => { const dt = Math.min(0.1, (now - last) / 1000); last = now; try { scene?.frame(dt); } catch (e) { if (!loop.err) console.error(e); loop.err = 1; } requestAnimationFrame(loop); }; requestAnimationFrame(loop);
   addEventListener('online', () => reload());
-  let lastDay = today; setInterval(() => { const o = today; refresh(); if (today !== lastDay) { lastDay = today; sel = { day: 0 }; if (view === 'home') reload(); } }, 60000);
   if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 if (params.has('debug')) window.SF = { get scene() { return scene; }, get gfx() { return gfx; }, store, K, act, input, pref };

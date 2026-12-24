@@ -1,4 +1,4 @@
-// Spielkern: Zufall, Wellen, Strecke, Physik, Aufzeichnung, Punkte.
+// Spielkern: Zufall, Wellen, Schiffsstrecke, Physik, Aufzeichnung, Highscores.
 // Kein DOM, kein Netz. Alles hängt nur von den Eingaben ab.
 import { CFG } from './config.js';
 
@@ -46,25 +46,15 @@ export function wave(waves, x, s, t, out = W) {
 }
 
 /* ---------- Strecke ---------- */
-export const TRAPS = {
-  riff: { name: 'Riff', icon: '🪨', r: 4, text: 'Bremst hart. Mit einem hohen Sprung zu überfliegen.' },
-  strudel: { name: 'Strudel', icon: '🌀', r: 10, text: 'Saugt Schiffe an und hält sie fest.' },
-  fass: { name: 'Pulverfass', icon: '🛢️', r: 3, text: 'Klein und spät zu sehen. Fliegt in die Luft.' },
-  kraken: { name: 'Kraken', icon: '🐙', r: 8.5, text: 'Wandert hin und her und ist nicht zu überspringen.' },
-};
+export const TRAPS = { riff: { name: 'Riff', r: 4 }, strudel: { name: 'Strudel', r: 9 }, fass: { name: 'Pulverfass', r: 3 }, kraken: { name: 'Kraken', r: 8.5 } };
 
-export const lengthOf = day => (day === CFG.DAYS ? CFG.LENGTH_FINAL : CFG.LENGTH);
-
-// Natürliche Hindernisse und Schilde. Hängt nur vom Tag ab, damit man Fallen planen kann.
-export function layout(seed, day) {
-  const len = lengthOf(day), r = rng(`${CFG.SEED}|${seed}|strecke`);
-  const obs = [], boosts = [];
-  const gapBase = day === CFG.DAYS ? 125 : 92 - Math.min(day, 6) * 3;
-  let i = 0;
-  for (let s = 190; s < len - 90; s += gapBase * (0.65 + r() * 0.7)) {
-    const x = (r() * 2 - 1) * (WIDTH - 5);
-    obs.push({ id: 'n' + i, type: 'riff', s, x, r: 3 + r() * 1.8, look: r() });
-    if (r() < 0.4) obs.push({ id: 'm' + i, type: 'riff', s: s + r() * 14 - 7, x: x + (x > 0 ? -1 : 1) * (19 + r() * 10), r: 2.8 + r() * 1.6, look: r() });
+// Hindernisse und Schilde hängen nur von der Streckennummer ab.
+export function layout(seed) {
+  const len = CFG.LENGTH, r = rng(`${CFG.SEED}|${seed}|strecke`), obs = [], boosts = []; let i = 0, kraken = false;
+  for (let s = 190; s < len - 90; s += 86 * (0.65 + r() * 0.7)) {
+    const x = (r() * 2 - 1) * (WIDTH - 5), q = r(), type = !kraken && s > len * 0.6 ? 'kraken' : s < 500 || q > 0.24 ? 'riff' : q < 0.12 ? 'strudel' : 'fass'; if (type === 'kraken') kraken = true;
+    obs.push({ id: 'n' + i, type, s, x, r: type === 'riff' ? 3 + r() * 1.8 : TRAPS[type].r, look: r() });
+    if (type === 'riff' && r() < 0.4) obs.push({ id: 'm' + i, type, s: s + r() * 14 - 7, x: x + (x > 0 ? -1 : 1) * (19 + r() * 10), r: 2.8 + r() * 1.6, look: r() });
     i++;
   }
   for (let s = 120; s < len - 60; s += 95 + r() * 70) {
@@ -72,36 +62,12 @@ export function layout(seed, day) {
     for (const o of obs) if (Math.abs(o.s - s) < 16 && Math.abs(o.x - x) < 9) x = o.x + (o.x > 0 ? -12 : 12);
     boosts.push({ s, x });
   }
-  return { len, obs, boosts };
+  return { len, obs: obs.sort((a, b) => a.s - b.s), boosts };
 }
 
-export const TRAP_MIN_S = 180, TRAP_END_GAP = 80;
-
-// world: { weather, traps: [{id,by,type,s,x,msg}] }
-export function makeCourse(world, seed, day) {
-  const base = layout(seed, day);
-  const obs = base.obs.slice();
-  const scale = base.len / CFG.LENGTH;
-  const placed = [];
-  const traps = (world.traps || []).map((t, i) => ({ ...t, s: day === CFG.DAYS ? t.s * scale : t.s, i })).sort((a, b) => a.s - b.s || a.i - b.i);
-  const need = day === CFG.DAYS ? 17 : 24;
-  for (const t of traps) {
-    // Fallen stapeln sich nicht: überlappende rutschen ein Stück nach hinten.
-    let s = clamp(t.s, TRAP_MIN_S, base.len - 40), guard = 0;
-    while (guard++ < 60 && placed.some(p => Math.abs(p.s - s) < need && Math.abs(p.x - t.x) < 24)) s += 6;
-    if (s > base.len - 30) continue;
-    placed.push({ s, x: t.x });
-    obs.push({ id: t.id, trap: true, by: t.by, msg: t.msg, type: t.type, s, x: t.x, r: (TRAPS[t.type] || TRAPS.riff).r, look: (i => i - Math.floor(i))(t.s * 0.37) });
-  }
-  // Von Spielern gelegte Fallen verdrängen Naturfelsen, sonst wird es unpassierbar.
-  const list = obs.filter(o => o.trap || !placed.some(p => Math.abs(p.s - o.s) < 16 && Math.abs(p.x - o.x) < 30)).sort((a, b) => a.s - b.s);
-  const waves = makeWaves(world.weather, seed);
-  return {
-    seed, day, len: base.len, obs: list, boosts: base.boosts, waves,
-    vBase: 17 + clamp(world.weather.wind / 3.6, 0, 26) * 0.17,
-    gust: clamp(world.weather.wind / 3.6, 0, 26) * 0.09,
-    rockTop: 1.9 + waves[0].A * 0.75,
-  };
+export function makeCourse(world, seed) {
+  const base = layout(seed), waves = makeWaves(world.weather, seed), w = clamp(world.weather.wind / 3.6, 0, 26);
+  return { seed, ...base, waves, vBase: 17 + w * 0.17, gust: w * 0.09, rockTop: 1.9 + waves[0].A * 0.75 };
 }
 
 export const obsX = (o, t) => (o.type === 'kraken' ? o.x + Math.sin(t * 0.55 + o.s) * 7 : o.x);
@@ -284,84 +250,27 @@ export function autopilot(course, skill, seed) {
 }
 
 /* ---------- Spielstand aus den gespeicherten Zeilen ---------- */
-// Zeile: { id, type, day, user, ts, data }
+// Zeile: { id, type, user, ts, data }. Es zählen nur „player“ und „run“ mit einem bekannten Spiel.
 export function buildState(rows) {
-  const S = { players: {}, runs: [], worlds: {}, traps: {}, wishes: {}, start: null };
+  const S = { players: {}, runs: [] };
   for (const r of rows) {
-    const d = r.data, key = r.day + '|' + r.user;
+    const d = r.data;
     if (r.type === 'player') S.players[r.user] = { name: r.user, color: d.color, emblem: d.emblem };
-    else if (r.type === 'run') S.runs.push({ id: r.id, day: r.day, user: r.user, ts: r.ts, time: d.time, hits: d.hits || [], jumps: d.jumps || 0, air: d.air || 0, vmax: d.vmax || 0 });
-    else if (r.type === 'world') { if (!S.worlds[r.day]) S.worlds[r.day] = d; }
-    else if (r.type === 'trap') S.traps[key] = { id: 't' + r.day + '-' + r.user, by: r.user, day: r.day, ...d };
-    else if (r.type === 'wish') S.wishes[key] = d;
-    else if (r.type === 'start') S.start = d.date;
+    else if (r.type === 'run' && CFG.GAMES[d.game] && d.time > 0) S.runs.push({ ...d, id: r.id, user: r.user, ts: r.ts });
   }
   for (const r of S.runs) if (!S.players[r.user]) S.players[r.user] = { name: r.user, color: '#f0ece0', emblem: '⚓' };
   return S;
 }
-
-export function dayRanking(S, day) {
+// Ist Zeit a in diesem Spiel besser als b?
+export const better = (game, a, b) => (CFG.GAMES[game].longer ? a > b : a < b);
+// Highscore: der beste Lauf jeder Person, bester zuerst
+export function ranking(S, game) {
   const best = {};
-  for (const r of S.runs) if (r.day === day) { const b = best[r.user]; if (!b || r.time < b.time || (r.time === b.time && r.ts < b.ts)) best[r.user] = r; }
-  const list = Object.values(best).sort((a, b) => a.time - b.time || a.ts - b.ts);
-  const f = day === CFG.DAYS ? CFG.FINAL_FACTOR : 1;
-  const victims = trapVictims(S, day);
-  return list.map((run, i) => ({ run, user: run.user, place: i + 1, race: (CFG.POINTS[i] ?? 1) * f, trap: 0 }))
-    .map(e => ({ ...e, trap: Math.min(CFG.TRAP_MAX, (victims[e.user]?.size || 0) * CFG.TRAP_POINT) * f }));
-}
-
-// Wer ist an diesem Tag in wessen Falle geraten? → { Fallensteller: Set(Opfer) }
-export function trapVictims(S, day) {
-  const owner = {}, out = {};
-  for (const t of S.worlds[day]?.traps || []) owner[t.id] = t.by;
-  for (const r of S.runs) if (r.day === day) for (const [id] of r.hits) {
-    const by = owner[id];
-    if (by && by !== r.user) (out[by] ||= new Set()).add(r.user);
-  }
-  return out;
-}
-
-export function standings(S, upto) {
-  const T = {};
-  for (const n in S.players) T[n] = { user: n, days: {}, race: 0, trap: 0, sum: 0, wins: 0, starts: 0 };
-  for (let d = 1; d <= Math.min(upto, CFG.DAYS); d++) {
-    for (const e of dayRanking(S, d)) {
-      const t = T[e.user]; if (!t) continue;
-      t.days[d] = e.race + e.trap; t.race += e.race; t.trap += e.trap; t.sum += e.race + e.trap; t.starts++;
-      if (e.place === 1) t.wins++;
-    }
-  }
-  return Object.values(T).filter(t => t.starts).sort((a, b) => b.sum - a.sum || b.wins - a.wins || a.user.localeCompare(b.user));
-}
-
-// Ort des Tages: Wunsch des besten Vortagesfahrers, der einen Wunsch abgegeben hat.
-export function placeFor(S, day, places) {
-  if (day <= 1) return { place: CFG.FIRST_PLACE, by: null };
-  for (const e of dayRanking(S, day - 1)) { const w = S.wishes[day - 1 + '|' + e.user]; if (w) return { place: w, by: e.user, rank: e.place }; }
-  const r = rng(CFG.SEED + '|ort|' + day);
-  return { place: places[Math.floor(r() * places.length)], by: null };
-}
-
-export function trapsFor(S, day) {
-  const all = Object.values(S.traps).filter(t => (day === CFG.DAYS ? t.day < day : t.day === day - 1));
-  return all.sort((a, b) => a.id.localeCompare(b.id)).map(({ id, by, type, s, x, msg }) => ({ id, by, type, s, x, msg }));
-}
-
-// Den Kraken darf legen, wer gestern Letzter war (ab 3 Mitfahrern).
-export function krakenOwner(S, day) {
-  if (day <= 1) return null;
-  const r = dayRanking(S, day - 1);
-  return r.length >= 3 ? r[r.length - 1].user : null;
+  for (const r of S.runs) if (r.game === game) { const b = best[r.user]; if (!b || better(game, r.time, b.time)) best[r.user] = r; }
+  return Object.values(best).sort((a, b) => (a.time === b.time ? a.ts - b.ts : better(game, a.time, b.time) ? -1 : 1));
 }
 
 export const fmt = t => { const m = Math.floor(t / 60), s = (t - m * 60).toFixed(2).padStart(5, '0'); return `${m}:${s}`; };
-
-/* ---------- Tag ---------- */
-export function dateKey(ms = Date.now()) {
-  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' });
-  return p.format(new Date(ms - CFG.DAY_STARTS_AT * 3600e3));
-}
-export const dayNumber = (start, today = dateKey()) => Math.round((Date.parse(today) - Date.parse(start)) / 864e5) + 1;
 
 /* ---------- Sonne ---------- */
 export function sun(lat, lon, ms) {

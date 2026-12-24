@@ -115,5 +115,19 @@ export function carStep(st, inp, c) {
 
 /* ---------- Geist: alle 0,1 s Weg, Seite, Winkel ---------- */
 export const GREC = 0.1;
+export const packGhost = a => a.map((v, i) => (i % 3 || !i ? v : v - a[i - 3])).join(','); // Weg als Zuwachs, das spart Platz
+export const unpackGhost = s => { const a = s.split(',').map(Number); for (let i = 3; i < a.length; i += 3) a[i] += a[i - 3]; return a; };
 export const ghostPush = (a, st) => { if (st.t >= a.length / 3 * GREC) a.push(Math.round(st.s * 10), Math.round(st.x * 20), Math.round((st.h + st.slip) * 100)); };
 export function ghostAt(a, t, out) { const n = a.length / 3, f = clamp(t / GREC, 0, n - 1.001), i = Math.floor(f), u = f - i, g = (j, q) => lerp(a[i * 3 + j], a[i * 3 + 3 + j], u) / q; out.s = g(0, 10); out.x = g(1, 20); out.ang = g(2, 100); return out; }
+
+/* ---------- Computerfahrer (für die Demo und zum Testen) ---------- */
+export function autoDrive(c, skill) {
+  const st = newCar(), rec = [], inp = { steer: 0, press: false, nitro: false }, o = {};
+  while (!st.done) {
+    roadAt(c, st.s + st.v * 0.22, o); const need = o.k * st.v - st.h * 2.2 - st.x * 0.09, hard = Math.abs(o.k) > 0.0042 + (1 - skill) * 0.004;
+    if (!st.drift) { inp.steer = clamp(need / gripYaw(st.v), -1, 1); inp.press = hard && need * o.k > 0 && Math.abs(inp.steer) > 0.25; }
+    else { inp.steer = clamp((need * st.drift / driftYaw(st.v) - 0.56) / 0.44, -1, 1) * st.drift; inp.press = o.k * st.drift > 0.0025 && need * st.drift > -0.15; }
+    inp.nitro = st.nitro >= 1 && !hard && Math.abs(st.h) < 0.1; carStep(st, inp, c); st.ev.length = 0; ghostPush(rec, st);
+  }
+  return { st, track: packGhost(rec) };
+}
