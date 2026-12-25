@@ -81,5 +81,6 @@ export function fillDemo(store, worlds, me) {
     const a = autopilot(course, sk, n); put('schiff', a.st.t, { hits: a.st.hits.length, jumps: a.st.jumps, air: +a.st.bestAir.toFixed(1), vmax: Math.round(a.st.vmax * 3.6) }, a.track);
     if (i < 4) { const b = autoDrive(road, sk); put('auto', b.st.t, { drifts: b.st.drifts, vmax: Math.round(b.st.vmax * 3.6), hits: b.st.hits }, b.track); }
     const seed = 100 + i * 37, k = botFight(seed, sk, rng(n)); put('klinge', k.st.n / 60, { kills: k.st.kills, streak: k.st.best, tips: k.st.tips, wave: k.st.wave, by: k.st.by, seed, v: RULES }, k.track);
+    if (i !== 5) add('run-grab-' + n, 'run', n, { game: 'grab', time: [7, 4, 5, 2, 3][i], lv: [17, 10, 12, 5, 8][i], w: ['speer', 'axt', 'stab', 'schwert', 'bogen'][i], sec: 300 });
   });
 }

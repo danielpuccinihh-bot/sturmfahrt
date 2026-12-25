@@ -9,13 +9,18 @@ import { CarRace, CarIdle, CarPlayer } from './carmode.js';
 import { KlingeView } from './klingeview.js';
 import { Fight, FightIdle, FightPlayer } from './klingemode.js';
 import { RULES } from './klinge.js';
+import { GrabView } from './grabview.js';
+import { Delve, GrabIdle, Camp } from './grabmode.js';
+import { SaveStore } from './grabsave.js';
+import { makeCamp } from './grabcamp.js';
+import { WEAPONS, depthName } from './grabdata.js';
 
 const $ = s => document.querySelector(s), ui = $('#ui'), hud = $('#hud');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const params = new URLSearchParams(location.search), DEMO = params.has('demo');
 const store = new Store(DEMO ? 'demo' : CFG.API ? 'api' : 'local');
 const PK = DEMO ? 'sf-demo-' : 'sf-', GAMES = CFG.GAMES;
-const pref = Object.assign({ steer: 'tilt', sens: 1, mute: false, taught: false, how: false, gold: true, mode: 'schiff', carTaught: false, klingeTaught: false }, local.get(PK + 'pref', {}));
+const pref = Object.assign({ steer: 'tilt', sens: 1, mute: false, taught: false, how: false, gold: true, mode: 'schiff', carTaught: false, klingeTaught: false, grabTaught: false }, local.get(PK + 'pref', {}));
 if (!GAMES[pref.mode]) pref.mode = 'schiff';
 const savePref = () => local.set(PK + 'pref', pref);
 let me = DEMO ? 'Du' : local.get(PK + 'me', null);
@@ -26,6 +31,8 @@ const sail = n => { const p = player(n); return `<span class="sail" style="backg
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3200); };
 const num = (v, d = 0) => Number(v).toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 const refresh = () => { S = store.state; };
+// Runengrab zählt Tiefen, die anderen Spiele Zeiten
+const score = (game, v) => (game === 'grab' ? `Tiefe ${num(v)}` : K.fmt(v));
 const myBest = game => K.ranking(S, game).find(r => r.user === me);
 // Gegen wen es geht: der Nächstbessere, für den Ersten die eigene Bestleistung, für Neue der Letzte.
 const goalOf = game => { const R = K.ranking(S, game), i = R.findIndex(r => r.user === me); return i > 0 ? R[i - 1] : i === 0 ? R[0] : R.at(-1) || null; };
@@ -177,10 +184,11 @@ async function openReplay(game, runs, back, course) {
 }
 
 /* ---------- Spielen ---------- */
-const ctx = game => ({ gfx, view: game === 'klinge' ? (gfx.klingeView ||= new KlingeView(gfx)) : (gfx.carView ||= new CarView(gfx)), input, audio, hud, ui, pref, savePref, num, driver: n => player(n || me), record, onEnd: ended });
+const ctx = game => ({ gfx, view: game === 'grab' ? (gfx.grabView ||= new GrabView(gfx)) : game === 'klinge' ? (gfx.klingeView ||= new KlingeView(gfx)) : (gfx.carView ||= new CarView(gfx)), input, audio, hud, ui, pref, savePref, num, driver: n => player(n || me), record, onEnd: ended });
 
 // course: { world, seed, best } für Zufallsstrecken (zählt nicht), sonst die Highscore-Strecke
 async function play(game, course) {
+  if (game === 'grab') { audio.unlock(); return camp.act.gcamp(); }
   if (busy) return; busy = true;
   try {
     audio.unlock(); if (game !== 'klinge') await input.askTilt(); refresh();
@@ -199,6 +207,13 @@ function record(r) {
   r.run = { ...data, id: 'letzter', user: me, ts: Date.now(), track: r.track };
   if (r.newBest) { if (r.ranked) { store.add('run', me, data, r.track); refresh(); } else if (r.course0) r.course0.best = r.run; }
 }
+// Runengrab: gespeichert wird in der Rangliste nur eine neue tiefste Tiefe
+const grab = new SaveStore(store.mode, swap => { if (!view.startsWith('camp')) return; if (swap) act_dress(); if (!ui.querySelector('input, .gsheet')) show('camp'); });
+const act_dress = () => { if (scene instanceof Camp && grab.S) { scene.S = grab.S; scene.dress(); } };
+const camp = makeCamp({
+  save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, isTouch: () => input.isTouch(), dress: act_dress,
+  enter(depth) { audio.unlock(); view = 'race'; pref.mode = 'grab'; scene = null; scene = new Delve({ ...ctx('grab'), save: grab, onEnd: r => { if (scene === r) show('grabend', r); }, score: r => { store.add('run', me, { game: 'grab', time: r.depth, lv: grab.S.lv, w: grab.S.eq.waffe.w, sec: Math.round(r.st.t) }); refresh(); } }, depth); },
+});
 function ended(r) { if (scene !== r) return; hud.hidden = true; show('result', r); }
 const randomCourse = () => ({ seed: 'z' + Math.floor(Math.random() * 1e6), world: { place: PLACES[Math.floor(Math.random() * PLACES.length)], weather: diceWeather() }, best: null });
 
@@ -206,14 +221,15 @@ const randomCourse = () => ({ seed: 'z' + Math.floor(Math.random() * 1e6), world
 const nav = on => `<nav class="nav">${[['home', 'Spielen'], ['scores', 'Highscores'], ['more', 'Mehr']].map(([k, n]) => `<button data-a="go" data-v="${k}" class="${on === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
 const tabs = (on, a) => `<div class="modes" role="group" aria-label="Spiel">${Object.entries(GAMES).map(([k, g]) => `<button data-a="${a}" data-v="${k}" class="${on === k ? 'on' : ''}"><i>${g.icon}</i>${g.name}</button>`).join('')}</div>`;
 const one = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : `${r.kills} besiegt · Serie ${r.streak}`);
-const howPage = { schiff: 'how', auto: 'carhow', klinge: 'klingehow' };
+const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : r.game === 'grab' ? `${depthName(r.time)} · Level ${num(r.lv || 1)} · ${WEAPONS[r.w]?.short || ''}` : `${r.kills} besiegt · Serie ${r.streak}`);
+const howPage = { schiff: 'how', auto: 'carhow', klinge: 'klingehow', grab: 'grabhow' };
 let draft = null;
 
 const pages = {
+  ...camp.pages,
   hello() {
     const d = (draft ||= { name: me || params.get('ich') || '', color: me ? player(me).color : COLORS[Math.floor(Math.random() * 11)], emblem: me ? player(me).emblem : EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)] });
-    return `<main class="page"><h2>${me ? 'Dein Aussehen' : 'Wer spielt?'}</h2><p class="dim">${me ? 'Farbe und Wappen gelten in allen Spielen.' : 'Drei Spiele, ein Ziel: der Highscore.'}</p>
+    return `<main class="page"><h2>${me ? 'Dein Aussehen' : 'Wer spielt?'}</h2><p class="dim">${me ? 'Farbe und Wappen gelten in allen Spielen.' : 'Vier Spiele, ein Ziel: der Highscore.'}</p>
     <label class="l" for="nm">Dein Name</label><input class="field" id="nm" maxlength="14" autocomplete="off" value="${esc(d.name)}" ${me ? 'disabled' : ''} placeholder="z. B. Smilla">
     <label class="l">Farbe</label><div class="pick">${COLORS.map(c => `<button data-a="color" data-v="${c}" class="${c === d.color ? 'on' : ''}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}</div>
     <label class="l">Wappen</label><div class="pick">${EMBLEMS.map(c => `<button data-a="emblem" data-v="${c}" class="${c === d.emblem ? 'on' : ''}">${c}</button>`).join('')}</div>
@@ -221,13 +237,13 @@ const pages = {
   },
   home() {
     const g = pref.mode, R = K.ranking(S, g), i = R.findIndex(r => r.user === me), top = R[0];
-    return `<header class="top"><h1>${GAMES[g].name}</h1><p class="lead">${GAMES[g].text}</p>${top ? `<div class="wx"><span>Highscore: ${esc(top.user)}, ${K.fmt(top.time)}</span></div>` : ''}</header><div class="grow"></div>
-    <section class="dock">${tabs(g, 'mode')}<button class="btn main" data-a="play">Spielen<small>${i < 0 ? 'noch keine eigene Bestleistung' : `deine Bestleistung: ${K.fmt(R[i].time)} · Platz ${i + 1}`}</small></button>
-    <div class="row">${g === 'klinge' ? '' : '<button class="btn" data-a="random">Zufallsstrecke</button>'}<button class="btn" data-a="go" data-v="${howPage[g]}">So geht’s</button></div>${store.pending ? `<p class="sm dim">Kein Netz: ${one(store.pending, 'Eintrag wird', 'Einträge werden')} später übertragen.</p>` : ''}</section>${nav('home')}`;
+    return `<header class="top"><h1>${GAMES[g].name}</h1><p class="lead">${GAMES[g].text}</p>${top ? `<div class="wx"><span>Highscore: ${esc(top.user)}, ${score(g, top.time)}</span></div>` : ''}</header><div class="grow"></div>
+    <section class="dock">${tabs(g, 'mode')}<button class="btn main" data-a="play">${g === 'grab' ? 'Ins Lager' : 'Spielen'}<small>${g === 'grab' && grab.S ? `Level ${grab.S.lv} · als Nächstes Tiefe ${grab.S.max + 1}` : i < 0 ? 'noch keine eigene Bestleistung' : `deine Bestleistung: ${score(g, R[i].time)} · Platz ${i + 1}`}</small></button>
+    <div class="row">${g === 'klinge' || g === 'grab' ? '' : '<button class="btn" data-a="random">Zufallsstrecke</button>'}<button class="btn" data-a="go" data-v="${howPage[g]}">So geht’s</button></div>${store.pending ? `<p class="sm dim">Kein Netz: ${one(store.pending, 'Eintrag wird', 'Einträge werden')} später übertragen.</p>` : ''}</section>${nav('home')}`;
   },
   scores() {
     const R = K.ranking(S, board);
-    return `<main class="page"><h2>Highscores</h2>${tabs(board, 'board')}${R.length ? `<div class="list">${R.map((r, i) => `<button class="li ${r.user === me ? 'me' : ''}" data-a="run" data-v="${esc(r.id)}" aria-label="Replay von ${esc(r.user)} ansehen"><span class="pl">${i + 1}</span>${sail(r.user)}<div><b>${esc(r.user)}</b><span class="dim sm">${detail(r)}</span></div><span class="pts num">${K.fmt(r.time)}</span><span class="see">▶</span></button>`).join('')}</div><p class="dim sm" style="margin-top:12px">Antippen zeigt das Replay.</p>${board !== 'klinge' && R.length > 1 ? '<div class="stack"><button class="btn" data-a="all">Alle gleichzeitig ansehen</button></div>' : ''}` : '<p class="dim" style="margin-top:14px">Noch kein Eintrag. Der erste Lauf ist automatisch der Highscore.</p>'}</main>${nav('scores')}`;
+    return `<main class="page"><h2>Highscores</h2>${tabs(board, 'board')}${R.length ? `<div class="list">${R.map((r, i) => `<${board === 'grab' ? 'div' : 'button'} class="li ${r.user === me ? 'me' : ''}" ${board === 'grab' ? '' : `data-a="run" data-v="${esc(r.id)}" aria-label="Replay von ${esc(r.user)} ansehen"`}><span class="pl">${i + 1}</span>${sail(r.user)}<div><b>${esc(r.user)}</b><span class="dim sm">${detail(r)}</span></div><span class="pts num">${score(board, r.time)}</span>${board === 'grab' ? '</div>' : '<span class="see">▶</span></button>'}`).join('')}</div><p class="dim sm" style="margin-top:12px">${board === 'grab' ? 'Es zählt die tiefste geschaffte Tiefe, bei Gleichstand, wer sie zuerst erreicht hat.' : 'Antippen zeigt das Replay.'}</p>${board !== 'klinge' && board !== 'grab' && R.length > 1 ? '<div class="stack"><button class="btn" data-a="all">Alle gleichzeitig ansehen</button></div>' : ''}` : '<p class="dim" style="margin-top:14px">Noch kein Eintrag. Der erste Lauf ist automatisch der Highscore.</p>'}</main>${nav('scores')}`;
   },
   result(r) {
     const R = K.ranking(S, r.game), pl = R.findIndex(x => x.user === me) + 1, x = r.extra, b = r.before, d = b ? Math.abs(r.time - b.time) : 0, long = GAMES[r.game].longer;
@@ -269,24 +285,25 @@ const pages = {
     <h3>Lenken bei Schiff und Auto</h3><div class="row"><button class="chip ${pref.steer === 'tilt' ? 'on' : ''}" data-a="steer" data-v="tilt">Handy kippen</button><button class="chip ${pref.steer === 'touch' ? 'on' : ''}" data-a="steer" data-v="touch">Linker Daumen</button></div>
     ${pref.steer === 'tilt' ? `<label class="l">Empfindlichkeit</label><div class="row">${[[0.7, 'ruhig'], [1, 'normal'], [1.5, 'flott']].map(([v, n]) => `<button class="chip ${pref.sens === v ? 'on' : ''}" data-a="sens" data-v="${v}">${n}</button>`).join('')}</div>` : ''}
     <div class="stack"><button class="btn" data-a="mute">Ton ${pref.mute ? 'einschalten' : 'ausschalten'}</button><button class="btn" data-a="gold">Goldene Wellen ${pref.gold ? 'ausschalten' : 'einschalten'}</button></div>
-    <h3>Highscores</h3><p>Es zählt dein bester Lauf je Spiel, du kannst beliebig oft antreten. Schiff und Auto fahren dafür immer dieselbe Strecke bei gleichem Wetter. Zufallsstrecken sind nur zum Spaß.</p>
+    <h3>Highscores</h3><p>Es zählt dein bester Lauf je Spiel, du kannst beliebig oft antreten. Schiff und Auto fahren dafür immer dieselbe Strecke bei gleichem Wetter. Zufallsstrecken sind nur zum Spaß. Im Runengrab zählt die tiefste geschaffte Tiefe.</p>
     <p class="dim sm" style="margin-top:20px">3D: three.js</p><div class="stack">${store.mode !== 'demo' ? '<button class="btn" data-a="demo">Demo mit erfundener Crew ansehen</button>' : '<button class="btn" data-a="undemo">Demo verlassen</button>'}</div></main>${nav('more')}`;
   },
 };
 
 const syncMute = () => { audio.mute(pref.mute); const b = $('#snd'); b.textContent = pref.mute ? '🔇' : '🔊'; b.setAttribute('aria-label', pref.mute ? 'Ton einschalten' : 'Ton ausschalten'); };
 function show(v, arg) {
+  if (me && (pref.mode === 'grab' || v === 'camp')) grab.open(me);
   view = v; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
   ui.innerHTML = pages[v](arg); hud.hidden = true;
   if (same && y) ui.querySelector('.page').scrollTop = y;
-  if (v === 'how') howAnim(); if (v !== 'result') backdrop();
+  if (v === 'how') howAnim(); if (v !== 'result' && v !== 'grabend') backdrop();
 }
 let backKey;
 function backdrop() {
-  const p = player(me), g = pref.mode, key = [g, me, p.color, p.emblem].join(); if (scene?.idle && key === backKey) return; backKey = key; audio.engine(0);
-  scene = null; scene = g === 'schiff' ? new Idle(WORLDS.schiff) : g === 'auto' ? new CarIdle(ctx('auto'), WORLDS.auto, SEEDS.auto) : new FightIdle(ctx('klinge'));
+  const p = player(me), g = pref.mode, c = g === 'grab' && ['camp', 'grabpin'].includes(view) && grab.S, key = [g, me, p.color, p.emblem, !!c].join(); if (scene?.idle && key === backKey) return; backKey = key; audio.engine(0);
+  scene = null; scene = g === 'schiff' ? new Idle(WORLDS.schiff) : g === 'auto' ? new CarIdle(ctx('auto'), WORLDS.auto, SEEDS.auto) : g === 'grab' ? (c ? new Camp(ctx('grab'), grab.S) : new GrabIdle(ctx('grab'))) : new FightIdle(ctx('klinge'));
 }
-async function reload() { await store.sync(); refresh(); if (view === 'home' || view === 'scores') show(view); }
+async function reload() { if (pref.mode === 'grab' && grab.S) grab.sync(); await store.sync(); refresh(); if (view === 'home' || view === 'scores') show(view); }
 
 /* Erklärung: Seitenansicht mit derselben Physik wie im Rennen */
 function howAnim() {
@@ -311,6 +328,7 @@ function howAnim() {
 
 /* ---------- Aktionen ---------- */
 const act = {
+  ...camp.act,
   go(v) { draft = null; show(v); if ((v === 'home' || v === 'scores') && store.mode === 'api') reload(); },
   mode(v) { pref.mode = board = v; savePref(); show('home'); },
   board(v) { board = v; show('scores'); },
@@ -357,5 +375,5 @@ async function boot() {
   addEventListener('online', () => reload());
   if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-if (params.has('debug')) window.SF = { get scene() { return scene; }, get gfx() { return gfx; }, store, K, act, input, pref };
+if (params.has('debug')) window.SF = { get scene() { return scene; }, get gfx() { return gfx; }, grab, store, K, act, input, pref };
 boot();

@@ -273,7 +273,7 @@ export class World {
   }
 
   // Zeigt die Schiffswelt (null) oder die Ansicht eines anderen Spiels
-  use(view) { for (const v of [this.carView, this.klingeView]) if (v) v.root.visible = v === view; this.root.visible = this.ships.visible = this.wake.visible = this.spray.visible = !view; }
+  use(view) { for (const v of [this.carView, this.klingeView, this.grabView]) if (v) v.root.visible = v === view; this.sky.visible = this.sea.visible = !view || view !== this.grabView; this.cam.clearViewOffset(); this.root.visible = this.ships.visible = this.wake.visible = this.spray.visible = !view; }
   setCourse(course, world, opts = {}) {
     this.use(null); this.cam.up.set(0, 1, 0); this.course = course; this.temp = world.weather.temp ?? 10;
     this.root.traverse(o => { if (o.geometry) o.geometry.dispose(); }); this.root.clear(); this.anim = [];

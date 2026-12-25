@@ -7,6 +7,7 @@ export const CFG = {
     schiff: { name: 'Sturmfahrt', icon: '⛵', text: 'Wikingerrennen über hohe Wellen' },
     auto: { name: 'Küstenrausch', icon: '🏎️', text: 'Driften, Turbo zünden, Bestzeit fahren' },
     klinge: { name: 'Klingentanz', icon: '⚔️', text: 'Überlebe so lange wie möglich', longer: true },
+    grab: { name: 'Runengrab', icon: '🗝️', text: 'Dungeons, Endbosse, Beute', longer: true },
   },
   // Andere Zahl = andere Schiffsstrecke. Alte Bestzeiten passen dann nicht mehr dazu.
   SEED: 'nordsee-1',
