@@ -39,7 +39,10 @@ function carve(rooms) {
 // Alles, was einem Spieler gehört, liegt in st.U[Platz]. st.h, st.P, st.S usw. zeigen immer auf den Platz st.u, der gerade dran ist.
 // Deshalb gilt: vor allem, was einen bestimmten Helden betrifft, use(st, Platz) aufrufen. st.home ist der Held an diesem Gerät.
 const SEAT = ['h', 'P', 'S', 'wolf', 'found', 'iron', 'dust', 'xp', 'ups', 'won', 'bot', 'field'];
-export const MATE_HP = 1.6, REVIVE = 2.5; // Leben der Gegner zu zweit; Sekunden, bis ein Gefallener wieder steht
+export const MATE_HP = 2.2, REVIVE = 2.5; // Leben der Gegner mit zwei gleich starken Helden; Sekunden, bis ein Gefallener wieder steht
+// Ist einer viel schwächer, halten die Gegner weniger mehr aus, sonst müsste der Stärkere fast alles allein ausgleichen
+const force = P => P.dmg * (1 + P.crit * (P.critD - 1)) * (1 + P.as);
+const tough = U => { if (U.length < 2) return 1; const [a, b] = U.map(q => force(q.P)); return 1 + (MATE_HP - 1) * (Math.min(a, b) / Math.max(a, b)) ** 2; };
 export const seat = (S, P, h) => ({ h, P, S, wolf: null, found: [], iron: 0, dust: 0, xp: 0, ups: 0, won: '', bot: null, field: null });
 export function seats(st, U, home = 0) {
   st.U = U; st.u = st.home = home; for (const k of SEAT) Object.defineProperty(st, k, { get() { return this.U[this.u][k]; }, set(v) { this.U[this.u][k] = v; } });
@@ -54,7 +57,7 @@ function quarry(st, e) {
   st.U.forEach(({ h }, i) => { if (h.down || i === b) return; const d = Math.hypot(h.x - e.x, h.y - e.y); if (d < bd) { bd = d; b = i; } }); return (e.tg = Math.max(0, b));
 }
 // Der zweite Spieler ist weg: Seine Sachen verschwinden, die Gegner werden wieder schwächer, ein Gefallener steht auf
-export function leave(st) { if (st.U.length < 2 || st.done) return; st.U.length = 1; st.u = 0; for (const k of ['A', 'Z', 'G', 'L']) st[k] = st[k].filter(o => !o.u); for (const e of st.E) { e.tg = e.bu = 0; e.hp /= MATE_HP; e.max /= MATE_HP; } if (st.h.down) rise(st); }
+export function leave(st) { if (st.U.length < 2 || st.done) return; st.U.length = 1; st.u = 0; for (const k of ['A', 'Z', 'G', 'L']) st[k] = st[k].filter(o => !o.u); for (const e of st.E) { e.tg = e.bu = 0; e.hp /= st.tough; e.max /= st.tough; } st.tough = 1; if (st.h.down) rise(st); }
 function rise(st) { const h = st.h; h.down = false; h.res = 0; h.hp = h.max * 0.4; h.inv = 1.6; st.ev.push({ k: 'revive', mate: 1 }); }
 
 export const heroAt = (x, y, P) => ({ down: false, res: 0, x, y, px: x, py: y, vx: 0, vy: 0, hp: P.hp, max: P.hp, face: -Math.PI / 2, cd: 0, combo: 0, n: 0, sw: null, roll: 0, rcd: 0, rx: 0, ry: 0, s1: 0, s2: 0, inv: 0, dash: null, whirl: 0, wtick: 0, wall: 0, slow: 0, fast: 0, shield: 0, scd: 0, rage: 0, rageT: 0, pots: 3, pcd: 0, hurtT: 0, trotz: !!P.trotz, phoenix: P.ab.phoenix || 0 });
@@ -62,7 +65,7 @@ export const heroAt = (x, y, P) => ({ down: false, res: 0, x, y, px: x, py: y, v
 // mate: Spielstand des zweiten Helden, wenn zu zweit gespielt wird
 export function newRun(S, depth, mate) {
   const theme = D.themeOf(depth), base = D.depthLevel(depth), rooms = layout(depth), { map, W, H, gates } = carve(rooms), st = { depth, base, theme, rooms, map, W, H, gates, t: 0, id: 0, E: [], A: [], Z: [], G: [], L: [], C: [], seen: new Set([0]), kills: 0, boss: null, done: '', portal: null, shrine: null, ft: 0 };
-  seats(st, (mate ? [S, mate] : [S]).map((s, i) => { const P = D.calc(s); return seat(s, P, heroAt(rooms[0].x + (mate ? i * 2 - 1 : 0), rooms[0].y, P)); }));
+  seats(st, (mate ? [S, mate] : [S]).map((s, i) => { const P = D.calc(s); return seat(s, P, heroAt(rooms[0].x + (mate ? i * 2 - 1 : 0), rooms[0].y, P)); })); st.tough = tough(st.U);
   for (const r of rooms) {
     if (r.type === 'start') continue; const lv = base + Math.round(r.step * 2);
     if (r.type === 'boss') { st.boss = spawn(st, theme.boss, r.x, r.y - 3, base + 3, r); continue; }
@@ -77,7 +80,7 @@ export function newRun(S, depth, mate) {
   return st;
 }
 const roll = o => { let q = R() * o.reduce((n, x) => n + x[1], 0); for (const [k, w] of o) if ((q -= w) < 0) return k; return o[0][0]; };
-function spawn(st, k, x, y, lv, room, up) { const f = FOES[k], hp = D.foeHp(lv) * f.hp * (st.U.length > 1 ? MATE_HP : 1), e = { tg: 0, bu: 0, id: ++st.id, k, lv, x, y, px: x, py: y, kx: 0, ky: 0, hp, max: hp, s: up ? 'rise' : 'sleep', tm: up ? 0.7 : 0, tw: 0.7, dx: 0, dy: 1, fl: 0, stun: 0, slow: 0, burn: 0, bd: 0, bt: 0, at: null, cds: {}, room, ph: 0, aff: [], sp: 0.92 + R() * 0.16, rh: 0, sum: !!up }; st.E.push(e); return e; }
+function spawn(st, k, x, y, lv, room, up) { const f = FOES[k], hp = D.foeHp(lv) * f.hp * st.tough, e = { tg: 0, bu: 0, id: ++st.id, k, lv, x, y, px: x, py: y, kx: 0, ky: 0, hp, max: hp, s: up ? 'rise' : 'sleep', tm: up ? 0.7 : 0, tw: 0.7, dx: 0, dy: 1, fl: 0, stun: 0, slow: 0, burn: 0, bd: 0, bt: 0, at: null, cds: {}, room, ph: 0, aff: [], sp: 0.92 + R() * 0.16, rh: 0, sum: !!up }; st.E.push(e); return e; }
 function makeElite(e, aff) { e.elite = true; e.aff = aff; e.max = e.hp *= 3.2; }
 
 /* ---------- Karte ---------- */
