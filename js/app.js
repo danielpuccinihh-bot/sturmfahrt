@@ -14,6 +14,7 @@ import { Delve, GrabIdle, Camp } from './grabmode.js';
 import { SaveStore } from './grabsave.js';
 import { makeCamp } from './grabcamp.js';
 import { WEAPONS, depthName } from './grabdata.js';
+import { makeLobby } from './kooplobby.js';
 
 const $ = s => document.querySelector(s), ui = $('#ui'), hud = $('#hud');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -208,11 +209,13 @@ function record(r) {
   if (r.newBest) { if (r.ranked) { store.add('run', me, data, r.track); refresh(); } else if (r.course0) r.course0.best = r.run; }
 }
 // Runengrab: gespeichert wird in der Rangliste nur eine neue tiefste Tiefe
-const grab = new SaveStore(store.mode, swap => { if (!view.startsWith('camp')) return; if (swap) act_dress(); if (!ui.querySelector('input, .gsheet')) show('camp'); });
+const grab = new SaveStore(store.mode, swap => { if (!view.startsWith('camp')) return; if (swap) act_dress(); if (!ui.querySelector('input, .gsheet')) show('camp'); }); // die Koop-Seite zeigt nur an, ob es einen Helden gibt
 const act_dress = () => { if (scene instanceof Camp && grab.S) { scene.S = grab.S; scene.dress(); } };
+const delve = (depth, koop) => { audio.unlock(); view = 'race'; pref.mode = 'grab'; scene = null; scene = new Delve({ ...ctx('grab'), save: grab, onEnd: r => { if (scene === r) show('grabend', r); }, score: r => { store.add('run', me, { game: 'grab', time: r.depth, lv: grab.S.lv, w: grab.S.eq.waffe.w, sec: Math.round(r.st.t), ...(r.with && { koop: r.with }) }); refresh(); } }, depth, koop); };
+const lobby = makeLobby({ me: () => player(me), save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, busy: () => view === 'race' || view === 'replay' || view === 'hello', enter: delve });
 const camp = makeCamp({
-  save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, isTouch: () => input.isTouch(), dress: act_dress,
-  enter(depth) { audio.unlock(); view = 'race'; pref.mode = 'grab'; scene = null; scene = new Delve({ ...ctx('grab'), save: grab, onEnd: r => { if (scene === r) show('grabend', r); }, score: r => { store.add('run', me, { game: 'grab', time: r.depth, lv: grab.S.lv, w: grab.S.eq.waffe.w, sec: Math.round(r.st.t) }); refresh(); } }, depth); },
+  koop: () => lobby, save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, isTouch: () => input.isTouch(), dress: act_dress,
+  enter(depth) { if (lobby.mate) { audio.unlock(); lobby.start(depth); } else delve(depth); },
 });
 function ended(r) { if (scene !== r) return; hud.hidden = true; show('result', r); }
 const randomCourse = () => ({ seed: 'z' + Math.floor(Math.random() * 1e6), world: { place: PLACES[Math.floor(Math.random() * PLACES.length)], weather: diceWeather() }, best: null });
@@ -221,12 +224,12 @@ const randomCourse = () => ({ seed: 'z' + Math.floor(Math.random() * 1e6), world
 const nav = on => `<nav class="nav">${[['home', 'Spielen'], ['scores', 'Highscores'], ['more', 'Mehr']].map(([k, n]) => `<button data-a="go" data-v="${k}" class="${on === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
 const tabs = (on, a) => `<div class="modes" role="group" aria-label="Spiel">${Object.entries(GAMES).map(([k, g]) => `<button data-a="${a}" data-v="${k}" class="${on === k ? 'on' : ''}"><i>${g.icon}</i>${g.name}</button>`).join('')}</div>`;
 const one = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : r.game === 'grab' ? `${depthName(r.time)} · Level ${num(r.lv || 1)} · ${WEAPONS[r.w]?.short || ''}` : `${r.kills} besiegt · Serie ${r.streak}`);
+const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : r.game === 'grab' ? `${depthName(r.time)} · Level ${num(r.lv || 1)} · ${WEAPONS[r.w]?.short || ''}${r.koop ? ` · mit ${esc(r.koop)}` : ''}` : `${r.kills} besiegt · Serie ${r.streak}`);
 const howPage = { schiff: 'how', auto: 'carhow', klinge: 'klingehow', grab: 'grabhow' };
 let draft = null;
 
 const pages = {
-  ...camp.pages,
+  ...camp.pages, ...lobby.pages,
   hello() {
     const d = (draft ||= { name: me || params.get('ich') || '', color: me ? player(me).color : COLORS[Math.floor(Math.random() * 11)], emblem: me ? player(me).emblem : EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)] });
     return `<main class="page"><h2>${me ? 'Dein Aussehen' : 'Wer spielt?'}</h2><p class="dim">${me ? 'Farbe und Wappen gelten in allen Spielen.' : 'Vier Spiele, ein Ziel: der Highscore.'}</p>
@@ -292,7 +295,7 @@ const pages = {
 
 const syncMute = () => { audio.mute(pref.mute); const b = $('#snd'); b.textContent = pref.mute ? '🔇' : '🔊'; b.setAttribute('aria-label', pref.mute ? 'Ton einschalten' : 'Ton ausschalten'); };
 function show(v, arg) {
-  if (me && (pref.mode === 'grab' || v === 'camp')) grab.open(me);
+  if (me && (pref.mode === 'grab' || v === 'camp' || v === 'koop')) grab.open(me); if (v === 'koop') pref.mode = 'grab';
   view = v; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
   ui.innerHTML = pages[v](arg); hud.hidden = true;
   if (same && y) ui.querySelector('.page').scrollTop = y;
@@ -300,7 +303,7 @@ function show(v, arg) {
 }
 let backKey;
 function backdrop() {
-  const p = player(me), g = pref.mode, c = g === 'grab' && ['camp', 'grabpin'].includes(view) && grab.S, key = [g, me, p.color, p.emblem, !!c].join(); if (scene?.idle && key === backKey) return; backKey = key; audio.engine(0);
+  const p = player(me), g = pref.mode, c = g === 'grab' && ['camp', 'grabpin', 'koop'].includes(view) && grab.S, key = [g, me, p.color, p.emblem, !!c].join(); if (scene?.idle && key === backKey) return; backKey = key; audio.engine(0);
   scene = null; scene = g === 'schiff' ? new Idle(WORLDS.schiff) : g === 'auto' ? new CarIdle(ctx('auto'), WORLDS.auto, SEEDS.auto) : g === 'grab' ? (c ? new Camp(ctx('grab'), grab.S) : new GrabIdle(ctx('grab'))) : new FightIdle(ctx('klinge'));
 }
 async function reload() { if (pref.mode === 'grab' && grab.S) grab.sync(); await store.sync(); refresh(); if (view === 'home' || view === 'scores') show(view); }
@@ -328,7 +331,7 @@ function howAnim() {
 
 /* ---------- Aktionen ---------- */
 const act = {
-  ...camp.act,
+  ...camp.act, ...lobby.act,
   go(v) { draft = null; show(v); if ((v === 'home' || v === 'scores') && store.mode === 'api') reload(); },
   mode(v) { pref.mode = board = v; savePref(); show('home'); },
   board(v) { board = v; show('scores'); },
@@ -338,7 +341,7 @@ const act = {
   howgo(v) { pref.how = true; savePref(); act[v](); },
   again() { return play(scene.game, scene.course0); },
   pause() { scene.pause?.(); },
-  resume() { ui.innerHTML = ''; scene.paused = false; },
+  resume() { ui.innerHTML = ''; scene.paused = false; scene.resumed?.(); },
   quit() { show('home'); },
   run(v) { const r = S.runs.find(x => x.id === v); if (r) return openReplay(r.game, [r], 'scores'); },
   all() { return openReplay(board, K.ranking(S, board).slice(0, 8), 'scores'); },
@@ -355,7 +358,7 @@ const act = {
     const n = me || $('#nm').value.trim().replace(/\s+/g, ' ').replace(/^[=+\-@']+/, '').slice(0, 14); if (!n) return toast('Wie heißt du?');
     const known = Object.keys(S.players).find(p => p.toLowerCase() === n.toLowerCase());
     if (!me && known && !confirm(`${known} spielt schon mit. Bist du das?`)) return;
-    me = me || known || n; if (!DEMO) local.set(PK + 'me', me); store.add('player', me, { color: draft.color, emblem: draft.emblem }); draft = null; refresh(); show('home');
+    me = me || known || n; if (!DEMO) local.set(PK + 'me', me); store.add('player', me, { color: draft.color, emblem: draft.emblem }); draft = null; refresh(); show(lobby.invited ? 'koop' : 'home');
   },
   steer(v) { pref.steer = v; savePref(); show('more'); if (v === 'tilt') input.askTilt(); }, sens(v) { pref.sens = +v; savePref(); show('more'); },
   mute() { pref.mute = !pref.mute; savePref(); audio.unlock(); syncMute(); $('#snd').blur(); if (view === 'more') show('more'); },
@@ -367,13 +370,14 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 async function boot() {
   try { gfx = new World($('#c')); } catch (e) { console.error(e); ui.innerHTML = '<p class="boot">Dieser Browser kann leider kein 3D anzeigen.</p>'; return; }
   gfx.onThunder = () => audio.thunder(); syncMute();
+  if (params.has('koop')) { lobby.invite(params.get('koop')); const u = new URL(location.href); u.searchParams.delete('koop'); history.replaceState(null, '', u); } // Einladungslink
   if (DEMO) fillDemo(store, WORLDS, me);
   refresh(); store.onchange = () => { refresh(); if (view === 'home') show('home'); };
-  if (!me) { show('hello'); store.sync().then(refresh); } else { show('home'); reload(); }
+  if (!me) { show('hello'); store.sync().then(refresh); } else { show(lobby.invited ? 'koop' : 'home'); reload(); }
   let last = performance.now();
   const loop = now => { const dt = Math.min(0.1, (now - last) / 1000); last = now; try { scene?.frame(dt); } catch (e) { if (!loop.err) console.error(e); loop.err = 1; } requestAnimationFrame(loop); }; requestAnimationFrame(loop);
   addEventListener('online', () => reload());
   if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-if (params.has('debug')) window.SF = { get scene() { return scene; }, get gfx() { return gfx; }, grab, store, K, act, input, pref };
+if (params.has('debug')) window.SF = { get scene() { return scene; }, get gfx() { return gfx; }, grab, store, K, act, input, pref, lobby };
 boot();

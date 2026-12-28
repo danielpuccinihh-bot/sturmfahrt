@@ -192,3 +192,8 @@ label.l{display:block;font-weight:650;margin:18px 0 6px}
 @media (min-width:861px){.gcamp .gpanel{position:absolute;right:0;top:0;bottom:0;height:auto;width:min(480px,46vw);border-radius:0;padding:22px 22px 30px}.gcamp header{width:calc(100% - min(480px,46vw))}.gsheet{place-items:center}}
 @media (orientation:landscape) and (max-height:520px) and (max-width:860px){.gcamp .gpanel{height:74vh}}
 .gtabs button{font-size:14.5px;white-space:nowrap}
+/* Koop */
+#hud .gmate{position:absolute;left:0;top:0;text-align:center;font:700 13px/1.2 var(--body);white-space:nowrap}#hud .gmate div{width:64px;height:6px;margin:3px auto 0;border-radius:3px;background:rgba(20,6,8,.75);overflow:hidden}#hud .gmate u{display:block;height:100%;background:#7dff9a;transform-origin:left}
+#hud .gmate.far{padding:5px 9px;border-radius:10px;background:rgba(5,22,33,.7)}#hud .gmate.down b{color:#ff8a7a}#hud .gmate.down u{background:var(--gold)}
+#hud .gwait{position:absolute;left:50%;top:calc(var(--t) + 138px);transform:translateX(-50%);width:max-content;max-width:min(420px,50vw);padding:8px 14px;border-radius:10px;background:rgba(5,22,33,.78);font-weight:700;text-align:center}@media (max-width:700px) and (orientation:portrait){#hud .gwait{top:calc(var(--t) + 246px);max-width:80vw}}
+.kcode{font:800 64px/1.1 var(--cond);letter-spacing:.14em;color:var(--gold);text-align:center;margin:18px auto!important;user-select:text;-webkit-user-select:text}.kin{font:800 30px/1.2 var(--cond);letter-spacing:.2em;text-align:center;text-transform:uppercase}

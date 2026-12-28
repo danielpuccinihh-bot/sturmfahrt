@@ -2,6 +2,7 @@
 import * as G from './grab.js';
 import * as D from './grabdata.js';
 import { campState } from './grabview.js';
+import { Guest, Remote, SEND, strip, packWorld, packState, packEvents, packEnd, packInput } from './koopsync.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const short = v => (v >= 1e6 ? (v / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' Mio.' : v >= 1e4 ? Math.round(v / 1e3) + 'k' : String(Math.round(v)));
@@ -35,13 +36,16 @@ const HINTS = touch => [
   [st => st.kills > 3, 'Nutze die Fähigkeiten deiner Waffe', touch ? 'Antippen zielt selbst, ziehen zielt genau' : 'Tasten Q und E'],
   [st => st.h.hp < st.h.max * 0.55, 'Trink einen Trank', touch ? 'Knopf 🧪, drei Stück je Dungeon' : 'Taste R, drei Stück je Dungeon'],
 ];
+const QUIET = new Set(['swing', 'dmg', 'hurt', 'loot', 'drop', 'level', 'skill', 'pot', 'roll', 'shot']); // Töne, die nur der eigene Held macht
 export class Delve {
   // x: gfx, view, input, audio, hud, ui, pref, savePref, driver(), save (SaveStore), onEnd(scene)
-  constructor(x, depth) {
-    this.drive = true; this.game = 'grab'; this.x = x; this.S = x.save.S; x.save.lock = true; this.depth = depth; this.st = G.newRun(this.S, depth); this.S.run = []; this.acc = 0; this.freeze = 0; this.touch = x.input.isTouch(); this.was = { lv: this.S.lv, max: this.S.max }; this.want = {}; this.btn = {}; this.hint = x.pref.grabTaught ? 99 : 0; this.hintT = 0; this.nums = []; this.saveT = 0;
-    x.view.start(this.st, x.driver(), this.S); x.input.touches.clear(); x.input.keys = {}; x.ui.innerHTML = ''; x.hud.hidden = false; const W = this.st.P.W, pad = (k, i, l) => `<div class="gb ${k}" data-b="${k}"><u></u><i>${i}</i>${l ? `<b>${l}</b>` : ''}</div>`, key = k => (this.touch ? '' : k);
-    x.hud.innerHTML = `<div class="hurt"></div><div class="gn"></div><div class="glife"><div class="hp"><u></u><b></b></div><div class="xp"><u></u></div><span></span></div><canvas class="gmap" width="132" height="132"></canvas><div class="gboss" hidden><b></b><div><u></u></div></div><div class="gfeed"></div><div class="pop"></div><div class="teach car"></div><div class="gpad">${pad('atk', W.icon, '')}${pad('roll', '💨', key('Leer'))}${pad('s1', W.sk[0].icon, key('Q'))}${pad('s2', W.sk[1].icon, key('E'))}${pad('pot', '🧪', '3')}</div><div class="stick" hidden><i></i></div><button data-a="pause" aria-label="Pause">II</button>`;
-    const q = s => x.hud.querySelector(s); this.el = { hurt: q('.hurt'), hp: q('.hp u'), hpt: q('.hp b'), xp: q('.xp u'), lv: q('.glife span'), map: q('.gmap'), boss: q('.gboss'), bn: q('.gboss b'), bb: q('.gboss u'), feed: q('.gfeed'), pop: q('.pop'), teach: q('.teach'), stick: q('.stick'), nums: q('.gn') }; for (const b of x.hud.querySelectorAll('.gb')) { this.btn[b.dataset.b] = { el: b, cd: b.querySelector('u') }; this.bind(b, b.dataset.b); }
+  // koop: { host, link, mate: { player, S }, world } oder nichts. Der Gastgeber rechnet, der Gast zeigt an (siehe koopsync.js)
+  constructor(x, depth, koop) {
+    this.drive = true; this.game = 'grab'; this.x = x; this.S = x.save.S; this.depth = depth; this.koop = koop || null; this.with = koop?.mate.player.name || ''; this.guest = koop && !koop.host ? new Guest(koop.world, this.S, koop.mate.S) : null; this.st = this.guest ? this.guest.st : G.newRun(this.S, depth, koop?.mate.S);
+    if (koop?.host) { this.remote = new Remote(); this.out = []; this.sendT = 0; koop.link.send({ t: 'los', w: packWorld(this.st), S: strip(this.S) }); } x.save.lock = true; this.S.run = []; this.acc = 0; this.freeze = 0; this.touch = x.input.isTouch(); this.was = { lv: this.S.lv, max: this.S.max }; this.want = {}; this.btn = {}; this.hint = x.pref.grabTaught ? 99 : 0; this.hintT = 0; this.nums = []; this.saveT = 0;
+    x.view.start(this.st, x.driver(), this.S, koop?.mate); x.input.touches.clear(); x.input.keys = {}; x.ui.innerHTML = ''; x.hud.hidden = false; const W = this.st.P.W, pad = (k, i, l) => `<div class="gb ${k}" data-b="${k}"><u></u><i>${i}</i>${l ? `<b>${l}</b>` : ''}</div>`, key = k => (this.touch ? '' : k);
+    x.hud.innerHTML = `<div class="hurt"></div><div class="gn"></div><div class="glife"><div class="hp"><u></u><b></b></div><div class="xp"><u></u></div><span></span></div><canvas class="gmap" width="132" height="132"></canvas><div class="gboss" hidden><b></b><div><u></u></div></div><div class="gfeed"></div>${koop ? `<div class="gmate"><b>${esc(this.with)}</b><div><u></u></div></div><div class="gwait" hidden></div>` : ''}<div class="pop"></div><div class="teach car"></div><div class="gpad">${pad('atk', W.icon, '')}${pad('roll', '💨', key('Leer'))}${pad('s1', W.sk[0].icon, key('Q'))}${pad('s2', W.sk[1].icon, key('E'))}${pad('pot', '🧪', '3')}</div><div class="stick" hidden><i></i></div><button data-a="pause" aria-label="Pause">II</button>`;
+    const q = s => x.hud.querySelector(s); this.el = { hurt: q('.hurt'), hp: q('.hp u'), hpt: q('.hp b'), xp: q('.xp u'), lv: q('.glife span'), map: q('.gmap'), boss: q('.gboss'), bn: q('.gboss b'), bb: q('.gboss u'), feed: q('.gfeed'), pop: q('.pop'), teach: q('.teach'), stick: q('.stick'), nums: q('.gn'), mate: q('.gmate'), mb: q('.gmate u'), wait: q('.gwait') }; for (const b of x.hud.querySelectorAll('.gb')) { this.btn[b.dataset.b] = { el: b, cd: b.querySelector('u') }; this.bind(b, b.dataset.b); }
     this.pool = Array.from({ length: 26 }, () => { const s = document.createElement('span'); this.el.nums.append(s); return s; }); this.pi = 0; x.audio.horn(false); this.pop(D.depthName(depth), `Tiefe ${depth} · Gegner ab Level ${this.st.base}`, true);
   }
   // Knöpfe: tippen sucht das Ziel selbst, ziehen zielt
@@ -60,14 +64,45 @@ export class Delve {
     const m = this.mouse && this.x.view.aim(...this.mouse); if (m) { out.aim = m[0]; out.dist = m[1]; } const a = this.btn.atk; out.atk = this.hold || !!a.down; if (a.down) { out.aim = a.aim; out.dist = a.dist; } for (const n of ['roll', 's1', 's2', 'pot']) { out[n] = w[n] > 0; if (w[n] > 0) w[n] -= dt; } if ((out.s1 || out.s2) && !m) { out.aim = this.aim1 ?? null; out.dist = this.dist1; } return out;
   }
   pause() {
-    if (this.paused || this.over) return; this.paused = true; const { input, ui, audio } = this.x; input.touches.clear(); input.keys = {}; this.stick = null; this.hold = false; for (const b of Object.values(this.btn)) b.down = false; audio.amb(0, 0, false); this.x.save.put(true); const c = G.calm(this.st);
-    ui.innerHTML = `<div class="pause"><h2>Pause</h2><button class="btn main" data-a="resume">Weiterkämpfen</button><button class="btn" data-a="gflee">${c ? 'Heimkehren' : 'Fliehen'}<small>${c ? 'Kein Gegner in der Nähe: du behältst alles' : 'Mitten im Kampf: die Hälfte der Beute geht verloren'}</small></button><p class="dim sm">Erfahrung bleibt dir immer.</p></div>`;
+    if (this.paused || this.over) return; this.paused = true; const { input, ui, audio } = this.x; input.touches.clear(); input.keys = {}; this.stick = null; this.hold = false; for (const b of Object.values(this.btn)) b.down = false; audio.amb(0, 0, false); this.x.save.put(true); const c = G.calm(this.st); this.koop?.link.send({ t: 'halt', on: 1 });
+    if (this.koop) ui.innerHTML = `<div class="pause"><h2>Pause</h2><p>Das Spiel steht für euch beide.</p><button class="btn main" data-a="resume">Weiterkämpfen</button><button class="btn" data-a="gflee">${c ? 'Heimkehren' : 'Fliehen'}<small>${c ? 'Du behältst alles' : 'Mitten im Kampf: die Hälfte deiner Beute geht verloren'}</small></button><p class="dim sm">${this.koop.host ? `Gehst du, endet die Runde auch für ${esc(this.with)}, ohne Verlust.` : `${esc(this.with)} kämpft dann allein weiter.`}</p></div>`;
+    else ui.innerHTML =`<div class="pause"><h2>Pause</h2><button class="btn main" data-a="resume">Weiterkämpfen</button><button class="btn" data-a="gflee">${c ? 'Heimkehren' : 'Fliehen'}<small>${c ? 'Kein Gegner in der Nähe: du behältst alles' : 'Mitten im Kampf: die Hälfte der Beute geht verloren'}</small></button><p class="dim sm">Erfahrung bleibt dir immer.</p></div>`;
   }
-  flee() { if (this.over) return; this.st.done = G.calm(this.st) ? 'raus' : 'flucht'; this.paused = false; this.x.ui.innerHTML = ''; }
+  resumed() { this.koop?.link.send({ t: 'halt', on: 0 }); }
+  flee() {
+    if (this.over) return; const st = this.st, how = G.calm(st) ? 'raus' : 'flucht'; this.paused = false; this.x.ui.innerHTML = ''; const { link, host } = this.koop || {};
+    if (host) { this.post(); link.send({ ...packEnd(st, 'raus'), geht: 1 }); } else if (link) { link.send({ t: 'weg' }); st.L = []; } st.done = how; if (this.koop) { this.koop = null; this.finish(); }
+  }
+
+  /* Koop */
+  hear(m) { // Nachrichten des anderen, vollständig und in Reihenfolge
+    if (!this.koop || this.over) return;
+    if (m.t === 'halt') this.halt = !!m.on; else if (m.t === 'weg' && this.koop.host) this.alone(`${this.with} ist heimgekehrt`);
+    else if (m.t === 'ev' && this.guest) { this.guest.events(m.e); this.events(); }
+    else if (m.t === 'end' && this.guest) { this.guest.end(m); this.koop = null; this.paused = false; this.x.ui.innerHTML = ''; if (m.geht) this.pop('Heimkehr', `${this.with} hat die Runde beendet`, true); this.finish(); }
+  }
+  fast(m) { if (!this.koop || this.over) return; if (this.guest) { if (m.t >= 0) this.guest.take(m); } else this.remote.take(m); }
+  lost(why) { if (!this.koop || this.over) return; if (!this.guest) return this.alone(why === 'bye' ? `${this.with} ist gegangen` : `Verbindung zu ${this.with} verloren`); this.koop = null; this.paused = false; this.x.ui.innerHTML = ''; this.st.L = []; this.st.done = 'raus'; this.pop(why === 'bye' ? 'Runde beendet' : 'Verbindung verloren', 'Du behältst deine Beute', true); this.finish(); }
+  alone(text) { this.koop = null; this.halt = false; G.leave(this.st); this.x.view.undress(1); this.el.mate.hidden = this.el.wait.hidden = true; this.pop(text, 'Du kämpfst allein weiter', true); }
+  post() { if (this.out.length) this.koop.link.send({ t: 'ev', e: this.out }); this.out = []; } // Ereignisse an den Gast
+  frame2(dt) {
+    const st = this.st, { view, audio } = this.x, g = this.guest, halt = this.paused || this.halt, real = dt; if (halt) dt = 0;
+    if (!this.over) {
+      this.acc = Math.min(this.acc + dt, 0.2); const inp = this.read(dt); if (st.h.down) this.want = {};
+      while (this.acc >= G.DT && !st.done) { this.acc -= G.DT; if (g) { g.tick(inp); if (g.n % 2 === 0) this.koop.link.fast(packInput(g.n, inp)); } else { G.step(st, [inp, this.remote.next()]); if (inp.roll) this.want.roll = 0; if (inp.pot) this.want.pot = 0; inp.roll = inp.pot = false; } }
+      if (!g) { if (st.ev.length) this.out.push(...packEvents(st, st.ev)); this.events(); if ((this.sendT -= real) <= 0 || st.done) { this.sendT = Math.max(0, this.sendT + SEND); this.post(); this.koop.link.fast(packState(st, this.remote.ack)); } if (st.done) { this.koop.link.send(packEnd(st, st.done)); this.koop = null; this.finish(); } }
+    }
+    const u = this.over ? 1 : clamp(this.acc / G.DT, 0, 1); if (g && !this.over) g.frame(dt, u); const m = this.mouse && !this.over && view.aim(...this.mouse); view.frame(st, g ? g.alpha : u, dt, { cam: 'run', aim: m && this.hold ? m[0] : undefined }); audio.amb(0, 0.05, false); if (!this.over) { this.show(real); if (this.koop) this.showMate(); }
+  }
+  showMate() {
+    const st = this.st, { h } = st.U[1 - st.home], el = this.el, n = this.with, [x, y] = this.x.view.screen(h.x, h.y, 2.9), X = clamp(x, 50, innerWidth - 50), Y = clamp(y, 90, innerHeight - 60); el.mate.style.transform = `translate(${X}px,${Y}px) translate(-50%,-100%)`; el.mate.classList.toggle('far', X !== x || Y !== y); el.mate.classList.toggle('down', h.down); el.mb.style.transform = `scaleX(${clamp(h.down ? h.res : h.hp / h.max, 0, 1).toFixed(2)})`;
+    const s = this.koop.link.silent, t = s > 2.5 ? 'Verbindung hängt …' : this.halt ? `${n} macht Pause` : st.h.down ? (st.h.res > 0 ? `${n} hilft dir auf …` : `Du liegst am Boden. ${n} kann dir aufhelfen.`) : h.down ? `${n} liegt am Boden: Stell dich daneben!` : st.wait === 1 - st.home ? `Warte am Ausgang auf ${n}` : st.wait === st.home ? `${n} wartet am Ausgang` : ''; if (t !== this.waitText) { this.waitText = t; el.wait.textContent = t; el.wait.hidden = !t; }
+  }
   pop(big, small, long) { const p = this.el.pop; p.textContent = big; if (small) { const s = document.createElement('small'); s.textContent = small; p.append(s); } p.classList.remove('go'); p.classList.toggle('long', !!long); void p.offsetWidth; p.classList.add('go'); }
   feed(html, c) { const d = document.createElement('div'); d.innerHTML = html; if (c) d.style.color = c; this.el.feed.append(d); while (this.el.feed.children.length > 4) this.el.feed.firstChild.remove(); setTimeout(() => d.remove(), 3600); }
   num(x, y, t, cls) { const s = this.pool[this.pi++ % this.pool.length], [a, b] = this.x.view.screen(x + (Math.random() - 0.5), y, 2); s.textContent = t; s.style.left = a + 'px'; s.style.top = b + 'px'; s.className = ''; void s.offsetWidth; s.className = 'go ' + cls; }
   frame(dt) {
+    if (this.koop || this.guest) return this.frame2(dt);
     const real = dt; if (this.paused) dt = 0; const st = this.st, { view, audio } = this.x; if (this.freeze > 0) { this.freeze -= dt; dt *= 0.12; }
     if (!this.over) { this.acc = Math.min(this.acc + dt, 0.2); const inp = this.read(dt); while (this.acc >= G.DT && !st.done) { this.acc -= G.DT; G.step(st, inp); if (inp.roll) this.want.roll = 0; if (inp.pot) this.want.pot = 0; inp.roll = inp.pot = false; } this.events(); if (st.done) this.finish(); }
     const m = this.mouse && !this.over && view.aim(...this.mouse); view.frame(st, this.over ? 1 : clamp(this.acc / G.DT, 0, 1), dt, { cam: 'run', aim: m && this.hold ? m[0] : undefined }); audio.amb(0, 0.05, false); if (!this.over) this.show(real);
@@ -75,13 +110,13 @@ export class Delve {
   events() {
     const st = this.st, { view, audio } = this.x, buzz = v => { try { navigator.vibrate?.(v); } catch { /* egal */ } }; let taken = 0;
     for (const e of st.ev) {
-      view.event(e, st); sound(e, audio, st.t);
-      if (e.k === 'dmg') this.num(e.x, e.y, short(Math.max(1, e.v)), e.crit ? 'crit' : e.dot ? 'dot' : ''); else if (e.k === 'hurt') { taken += e.v; if (!e.dot) { this.freeze = 0.05; buzz(40); const h = this.el.hurt; h.classList.remove('go'); void h.offsetWidth; h.classList.add('go'); } }
+      const own = e.u === st.home; view.event(e, st); if (own || !QUIET.has(e.k)) sound(e, audio, st.t);
+      if (!own && (QUIET.has(e.k) || e.k === 'shrine')) continue; if (e.k === 'dmg') this.num(e.x, e.y, short(Math.max(1, e.v)), e.crit ? 'crit' : e.dot ? 'dot' : ''); else if (e.k === 'hurt') { taken += e.v; if (!e.dot) { this.freeze = 0.05; buzz(40); const h = this.el.hurt; h.classList.remove('go'); void h.offsetWidth; h.classList.add('go'); } }
       else if (e.k === 'kill') { if (e.boss) this.freeze = 0.5; else if (e.elite) this.freeze = 0.12; } else if (e.k === 'level') { this.pop(`Level ${e.n}!`, 'Ein Talentpunkt wartet im Lager'); buzz([30, 30, 60]); }
       else if (e.k === 'loot') { if (e.item) { this.S.run.push(e.item); this.feed(`${D.itemIcon(e.item)} ${esc(e.item.n)}`, D.RARE[e.item.r].c); if (e.item.r === 4) { this.pop('Legendär!', e.item.n, true); buzz([60, 40, 120]); } this.saveT = 1; } else if (e.iron) this.feed(`🔩 ${e.iron} Eisen`); else if (e.dust) this.feed(`✨ ${e.dust} Runenstaub`, '#d9a8ff'); }
-      else if (e.k === 'fight') this.pop(D.FOES[st.boss.k].name, 'Das Tor ist zu', true); else if (e.k === 'phase') this.pop(e.n === 2 ? 'Raserei!' : 'Der Zorn erwacht!'); else if (e.k === 'boss') this.pop('Sieg!', st.won === 'neu' ? `Tiefe ${this.depth + 1} ist offen` : 'Der Ausgang ist offen', true); else if (e.k === 'revive') this.pop('Noch nicht!', 'Du stehst wieder auf'); else if (e.k === 'shrine') this.pop('Schrein der Ahnen', 'Volles Leben, ein Trank dazu'); else if (e.k === 'chest') this.pop('Truhe!');
+      else if (e.k === 'fight') this.pop(D.FOES[st.boss.k].name, 'Das Tor ist zu', true); else if (e.k === 'phase') this.pop(e.n === 2 ? 'Raserei!' : 'Der Zorn erwacht!'); else if (e.k === 'boss') this.pop('Sieg!', st.won === 'neu' ? `Tiefe ${this.depth + 1} ist offen` : 'Der Ausgang ist offen', true); else if (e.k === 'down') { this.pop(own ? 'Du bist gefallen' : `${this.with} ist gefallen`, own ? `${this.with} kann dir aufhelfen` : 'Stell dich daneben, um aufzuhelfen', true); buzz([60, 40, 120]); } else if (e.k === 'revive') { if (own) this.pop(e.mate ? 'Wieder auf den Beinen!' : 'Noch nicht!', e.mate ? '' : 'Du stehst wieder auf'); } else if (e.k === 'shrine') this.pop('Schrein der Ahnen', 'Volles Leben, ein Trank dazu'); else if (e.k === 'chest') this.pop('Truhe!');
     }
-    st.ev.length = 0; if (taken >= 1) this.num(st.h.x, st.h.y, '−' + short(taken), 'me'); if (this.saveT) { this.saveT = 0; this.x.save.put(true); }
+    st.ev.length = 0; if (this.koop) this.freeze = 0; if (taken >= 1) this.num(st.h.x, st.h.y, '−' + short(taken), 'me'); if (this.saveT) { this.saveT = 0; this.x.save.put(true); }
   }
   show(dt) {
     const st = this.st, h = st.h, P = st.P, el = this.el, S = this.S, set = (o, k, v) => { if (o['_' + k] !== v) { o['_' + k] = v; if (k === 't') o.textContent = v; else o.style.transform = v; } };
@@ -96,11 +131,11 @@ export class Delve {
     const st = this.st, c = this.el.map, g = c.getContext('2d'), h = st.h, s = 132 / 46, X = v => 66 + (v - h.x) / 2 * s, Y = v => 66 + (v - h.y) / 2 * s; g.clearRect(0, 0, 132, 132); g.save(); g.beginPath(); g.arc(66, 66, 64, 0, 7); g.clip(); g.fillStyle = 'rgba(5,16,24,.6)'; g.fillRect(0, 0, 132, 132); const seen = r => st.seen.has(r.i);
     g.strokeStyle = 'rgba(200,225,240,.35)'; g.lineWidth = 2 * s; for (const r of st.rooms) if (r.from >= 0 && (seen(r) || seen(st.rooms[r.from]))) { const p = st.rooms[r.from]; g.beginPath(); g.moveTo(X(p.x), Y(p.y)); g.lineTo(X(r.x), Y(r.y)); g.stroke(); }
     for (const r of st.rooms) { const k = seen(r), near = r.from >= 0 && seen(st.rooms[r.from]); if (!k && !near) continue; g.fillStyle = r.type === 'boss' ? 'rgba(229,64,47,.75)' : k ? 'rgba(200,225,240,.55)' : 'rgba(200,225,240,.18)'; g.fillRect(X(r.x) - r.hw * s, Y(r.y) - r.hh * s, r.hw * 2 * s, r.hh * 2 * s); if (r.type === 'schatz' && !st.C.find(c => c.x === r.x)?.open) { g.fillStyle = '#ffd23d'; g.fillRect(X(r.x) - 3, Y(r.y) - 3, 6, 6); } }
-    if (st.shrine && !st.shrine.used && st.seen.has(st.rooms.find(r => r.shrine).i)) { g.fillStyle = '#4aff9a'; g.fillRect(X(st.shrine.x) - 3, Y(st.shrine.y) - 3, 6, 6); } g.fillStyle = '#ff5a46'; for (const e of st.E) if (e.s !== 'sleep') g.fillRect(X(e.x) - 1.5, Y(e.y) - 1.5, 3, 3); if (st.portal) { g.fillStyle = '#7fd4ff'; g.beginPath(); g.arc(X(st.portal.x), Y(st.portal.y), 4, 0, 7); g.fill(); } g.fillStyle = '#fff'; g.beginPath(); g.arc(66, 66, 3.5, 0, 7); g.fill(); g.restore();
+    if (st.shrine && !st.shrine.used && st.seen.has(st.rooms.find(r => r.shrine).i)) { g.fillStyle = '#4aff9a'; g.fillRect(X(st.shrine.x) - 3, Y(st.shrine.y) - 3, 6, 6); } g.fillStyle = '#ff5a46'; for (const e of st.E) if (e.s !== 'sleep') g.fillRect(X(e.x) - 1.5, Y(e.y) - 1.5, 3, 3); if (st.portal) { g.fillStyle = '#7fd4ff'; g.beginPath(); g.arc(X(st.portal.x), Y(st.portal.y), 4, 0, 7); g.fill(); } if (st.U.length > 1) { const q = st.U[1 - st.home].h, dx = X(q.x) - 66, dy = Y(q.y) - 66, k = Math.min(1, 58 / (Math.hypot(dx, dy) || 1)); g.fillStyle = q.down ? '#ff5a46' : '#ffd23d'; g.beginPath(); g.arc(66 + dx * k, 66 + dy * k, 4, 0, 7); g.fill(); } g.fillStyle = '#fff'; g.beginPath(); g.arc(66, 66, 3.5, 0, 7); g.fill(); g.restore();
   }
   finish() {
-    this.over = true; const st = this.st, S = this.S, all = st.done === 'raus', items = st.done === 'raus' ? st.found : st.found.filter((it, i) => it.r === 4 || i % 2 === 0); this.stick = null; this.hold = false; if (st.won) { for (const l of st.L) if (l.item) items.push(l.item); else if (l.iron) st.iron += l.iron; else if (l.dust) st.dust += l.dust; }
-    this.kept = items; this.lost = all ? 0 : st.found.length - st.found.filter(i => items.includes(i)).length; this.extra = bagIn(S, items); S.iron += st.iron; S.dust += st.dust; delete S.run; this.x.save.lock = false; this.x.save.put(); this.el.teach.innerHTML = ''; if (st.done === 'tot') this.pop('Gefallen', st.by ? `durch ${st.by}` : '', true); if (st.won === 'neu') this.x.score(this);
+    this.over = true; const st = this.st, S = this.S, all = st.done === 'raus', items = st.done === 'raus' ? st.found : st.found.filter((it, i) => it.r === 4 || i % 2 === 0); this.stick = null; this.hold = false; if (st.won) { for (const l of st.L) if (l.u !== st.home) continue; else if (l.item) items.push(l.item); else if (l.iron) st.iron += l.iron; else if (l.dust) st.dust += l.dust; }
+    this.kept = items; this.lost = all ? 0 : st.found.length - st.found.filter(i => items.includes(i)).length; this.extra = bagIn(S, items); S.iron += st.iron; S.dust += st.dust; delete S.run; this.x.save.lock = false; this.x.save.put(); this.el.teach.innerHTML = ''; if (this.el.mate) this.el.mate.hidden = this.el.wait.hidden = true; if (st.done === 'tot') this.pop('Gefallen', st.by ? `durch ${st.by}` : '', true); if (st.won === 'neu') this.x.score(this);
     setTimeout(() => { this.x.hud.hidden = true; this.x.onEnd(this); }, st.done === 'tot' ? 2300 : 500);
   }
 }

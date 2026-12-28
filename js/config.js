@@ -9,6 +9,9 @@ export const CFG = {
     klinge: { name: 'Klingentanz', icon: '⚔️', text: 'Überlebe so lange wie möglich', longer: true },
     grab: { name: 'Runengrab', icon: '🗝️', text: 'Dungeons, Endbosse, Beute', longer: true },
   },
+  // Koop im Runengrab. SIGNAL: Vermittler, der die Geräte zusammenbringt (kostenloser öffentlicher PeerJS-Server).
+  // ICE: hilft den Geräten, sich zu finden. Scheitert das in Mobilfunknetzen zu oft, hier einen TURN-Server ergänzen: { urls: 'turn:…', username: '…', credential: '…' }
+  KOOP: { SIGNAL: 'wss://0.peerjs.com/peerjs', KEY: 'peerjs', ICE: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
   // Andere Zahl = andere Schiffsstrecke. Alte Bestzeiten passen dann nicht mehr dazu.
   SEED: 'nordsee-1',
   LENGTH: 2000,        // Meter pro Schiffsrennen
