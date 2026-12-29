@@ -82,8 +82,10 @@ export function makeCamp(app) {
   };
   // Zweimal tippen bei allem, was sich nicht zurücknehmen lässt
   const sure = k => { if (arm === k) { arm = ''; return true; } arm = k; redraw(); return false; }, drop = it => { const s = S(), p = D.scrap(it); s.bag.splice(s.bag.indexOf(it), 1); s.iron += p.iron; s.dust += p.dust; };
+  // Beute eines abgebrochenen Beutezugs sichern, bevor ein neuer sie überschreibt
+  const rescue = () => { const n = recover(S()); if (n) { put(); app.toast(`Letzter Beutezug abgebrochen: ${n} ${n === 1 ? 'Teil' : 'Teile'} gerettet.`); } };
   const act = {
-    gcamp() { open = null; arm = ''; const n = recover(S()); if (n) { put(); app.toast(`Letzter Beutezug abgebrochen: ${n} ${n === 1 ? 'Teil' : 'Teile'} gerettet.`); } redraw(); },
+    gcamp() { open = null; arm = ''; rescue(); redraw(); },
     gtab(v) { if (tab === 'zeug' && v !== 'zeug') for (const i of S().bag) delete i.neu; tab = v; arm = ''; redraw(); document.querySelector('.gpanel').scrollTop = 0; }, gdepth(v) { depth = +v; redraw(); }, ggo() { app.enter(depth); }, gnew(v) { save.S = D.newSave(v); depth = 1; tab = 'tiefe'; put(); redraw(); },
     gagain() { const r = app.scene(); app.enter(Math.min(r.st.won ? r.depth + 1 : r.depth, S().max + 1)); }, gitem(v) { open = v; arm = ''; const it = find(v); if (it) delete it.neu; if (app.view() === 'grabend') tab = 'zeug'; redraw(); }, gclose() { open = null; arm = ''; redraw(); }, gnop() { /* Klick auf die Karte schließt sie nicht */ },
     gwear(v) { const s = S(), i = s.bag.findIndex(x => x.id === v); if (i < 0) return; const it = s.bag[i], old = s.eq[it.s]; delete it.neu; if (old) s.bag[i] = old; else s.bag.splice(i, 1); s.eq[it.s] = it; open = null; put(); app.dress(); redraw(); },
@@ -94,6 +96,6 @@ export function makeCamp(app) {
     gaskpin() { app.show('grabpin'); }, async gpin() { const v = document.querySelector('#gpin').value.replace(/\D/g, ''); if (v.length !== 4) return app.toast('Bitte genau vier Ziffern.'); const p = save.pin(v); redraw(); await p; if (save.state === 'falsch') app.toast('Diese PIN passt nicht zu deinem Helden.'); redraw(); },
     gchoose(v) { save.choose(v === 'theirs'); app.dress(); redraw(); }, gflee() { app.scene().flee?.(); },
   };
-  return { pages, act };
+  return { pages, act, rescue };
 }
 export { bagIn };

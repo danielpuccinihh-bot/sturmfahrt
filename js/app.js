@@ -242,7 +242,7 @@ const pages = {
     const g = pref.mode, R = K.ranking(S, g), i = R.findIndex(r => r.user === me), top = R[0];
     return `<header class="top"><h1>${GAMES[g].name}</h1><p class="lead">${GAMES[g].text}</p>${top ? `<div class="wx"><span>Highscore: ${esc(top.user)}, ${score(g, top.time)}</span></div>` : ''}</header><div class="grow"></div>
     <section class="dock">${tabs(g, 'mode')}<button class="btn main" data-a="play">${g === 'grab' ? 'Ins Lager' : 'Spielen'}<small>${g === 'grab' && grab.S ? `Level ${grab.S.lv} · als Nächstes Tiefe ${grab.S.max + 1}` : i < 0 ? 'noch keine eigene Bestleistung' : `deine Bestleistung: ${score(g, R[i].time)} · Platz ${i + 1}`}</small></button>
-    <div class="row">${g === 'klinge' || g === 'grab' ? '' : '<button class="btn" data-a="random">Zufallsstrecke</button>'}<button class="btn" data-a="go" data-v="${howPage[g]}">So geht’s</button></div>${store.pending ? `<p class="sm dim">Kein Netz: ${one(store.pending, 'Eintrag wird', 'Einträge werden')} später übertragen.</p>` : ''}</section>${nav('home')}`;
+    <div class="row">${g === 'grab' ? '<button class="btn" data-a="koop">🤝 Zu zweit</button>' : ''}${g === 'klinge' || g === 'grab' ? '' : '<button class="btn" data-a="random">Zufallsstrecke</button>'}<button class="btn" data-a="go" data-v="${howPage[g]}">So geht’s</button></div>${store.pending ? `<p class="sm dim">Kein Netz: ${one(store.pending, 'Eintrag wird', 'Einträge werden')} später übertragen.</p>` : ''}</section>${nav('home')}`;
   },
   scores() {
     const R = K.ranking(S, board);
@@ -294,8 +294,9 @@ const pages = {
 };
 
 const syncMute = () => { audio.mute(pref.mute); const b = $('#snd'); b.textContent = pref.mute ? '🔇' : '🔊'; b.setAttribute('aria-label', pref.mute ? 'Ton einschalten' : 'Ton ausschalten'); };
+let fresh = false; // eine neue Fassung ist geladen: beim nächsten ruhigen Moment neu starten
 function show(v, arg) {
-  if (me && (pref.mode === 'grab' || v === 'camp' || v === 'koop')) grab.open(me); if (v === 'koop') pref.mode = 'grab';
+  if (me && (pref.mode === 'grab' || v === 'camp' || v === 'koop')) grab.open(me); if (v === 'koop') { pref.mode = 'grab'; camp.rescue(); } if (fresh && v === 'home' && !lobby.busy) return location.reload();
   view = v; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
   ui.innerHTML = pages[v](arg); hud.hidden = true;
   if (same && y) ui.querySelector('.page').scrollTop = y;
@@ -377,7 +378,10 @@ async function boot() {
   let last = performance.now();
   const loop = now => { const dt = Math.min(0.1, (now - last) / 1000); last = now; try { scene?.frame(dt); } catch (e) { if (!loop.err) console.error(e); loop.err = 1; } requestAnimationFrame(loop); }; requestAnimationFrame(loop);
   addEventListener('online', () => reload());
-  if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
+    const sw = navigator.serviceWorker; let had = !!sw.controller; sw.addEventListener('controllerchange', () => { if (had) { fresh = true; if (view === 'home') show('home'); } had = true; });
+    sw.register('sw.js', { updateViaCache: 'none' }).then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {});
+  }
 }
 if (params.has('debug')) window.SF = { get scene() { return scene; }, get gfx() { return gfx; }, grab, store, K, act, input, pref, lobby };
 boot();
