@@ -191,7 +191,7 @@ label.l{display:block;font-weight:650;margin:18px 0 6px}
 .gweap{display:grid;gap:9px;margin-top:14px}.gweap button{display:flex;gap:14px;align-items:center;padding:12px 14px;border-radius:14px;background:rgba(190,225,240,.1)}.gweap i{font-style:normal;font-size:36px;width:44px;text-align:center;flex:none}.gweap b{display:block;font:800 21px/1.1 var(--cond)}.gweap span{display:block;font-size:14px}.gweap small{color:var(--dim)}
 @media (min-width:861px){.gcamp .gpanel{position:absolute;right:0;top:0;bottom:0;height:auto;width:min(480px,46vw);border-radius:0;padding:22px 22px 30px}.gcamp header{width:calc(100% - min(480px,46vw))}.gsheet{place-items:center}}
 @media (orientation:landscape) and (max-height:520px) and (max-width:860px){.gcamp .gpanel{height:74vh}}
-.gtabs button{font-size:14.5px;white-space:nowrap}
+.gtabs button{font-size:14.5px;white-space:nowrap}#hud.duo .pop{top:max(32%,calc(var(--t) + 200px))}@media (max-width:700px) and (orientation:portrait){#hud.duo .pop{top:calc(var(--t) + 330px)}}.gdepth.twin button{background:linear-gradient(105deg,rgba(74,168,255,.28),rgba(20,18,30,.75) 45%,rgba(20,18,30,.75) 55%,rgba(255,197,58,.28))}
 /* Koop */
 #hud .gmate{position:absolute;left:0;top:0;text-align:center;font:700 13px/1.2 var(--body);white-space:nowrap}#hud .gmate div{width:64px;height:6px;margin:3px auto 0;border-radius:3px;background:rgba(20,6,8,.75);overflow:hidden}#hud .gmate u{display:block;height:100%;background:#7dff9a;transform-origin:left}
 #hud .gmate.far{padding:5px 9px;border-radius:10px;background:rgba(5,22,33,.7)}#hud .gmate.down b{color:#ff8a7a}#hud .gmate.down u{background:var(--gold)}

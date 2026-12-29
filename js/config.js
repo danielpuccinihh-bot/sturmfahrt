@@ -8,6 +8,7 @@ export const CFG = {
     auto: { name: 'Küstenrausch', icon: '🏎️', text: 'Driften, Turbo zünden, Bestzeit fahren' },
     klinge: { name: 'Klingentanz', icon: '⚔️', text: 'Überlebe so lange wie möglich', longer: true },
     grab: { name: 'Runengrab', icon: '🗝️', text: 'Dungeons, Endbosse, Beute', longer: true },
+    zwilling: { name: 'Zwillingsgräber', icon: '♊', text: 'Runengrab nur zu zweit', longer: true, in: 'grab' }, // in: gehört zu diesem Spiel, hat nur eine eigene Rangliste
   },
   // Koop im Runengrab. SIGNAL: Vermittler, der die Geräte zusammenbringt (kostenloser öffentlicher PeerJS-Server).
   // ICE: hilft den Geräten, sich zu finden. Scheitert das in Mobilfunknetzen zu oft, hier einen TURN-Server ergänzen: { urls: 'turn:…', username: '…', credential: '…' }

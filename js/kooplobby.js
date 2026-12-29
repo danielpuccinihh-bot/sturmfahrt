@@ -52,7 +52,7 @@ export function makeLobby(app) {
   };
   addEventListener('pagehide', () => link?.close());
   return {
-    pages, act, get mate() { return mate; }, get busy() { return !!link; }, get guest() { return !!mate && link.role === 'gast'; }, get waiting() { return want > 0; },
+    pages, act, get mate() { return mate; }, get busy() { return !!link; }, get guest() { return !!mate && link.role === 'gast'; }, get waiting() { return want !== 0; },
     invite(code) { typed = cleanCode(code); }, get invited() { return typed.length === CODE; },
     start(depth) { if (want) return; want = depth; const l = link; l.send({ t: 'frag' }); redraw(); setTimeout(() => { if (link === l && want === depth) { want = 0; app.toast(`${mate?.player.name || 'Dein Mitspieler'} antwortet nicht.`); redraw(); } }, 6000); },
   };

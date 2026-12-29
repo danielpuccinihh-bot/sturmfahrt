@@ -9,7 +9,8 @@ export const foeDmg = l => 17 * 1.17 ** (l - 1);
 export const foeXp = l => 8 + 4 * l;                       // Erfahrung hängt am Level des Gegners …
 export const xpFactor = (foe, me) => clamp(1 + (foe - me) * 0.12, 0.1, 1.6); // … und daran, ob er dich noch fordert
 export const xpNeed = l => Math.round((8 + 4 * l) * Math.min(50 + l * 8, 230));
-export const depthLevel = d => 1 + (d - 1) * 3;
+// Tiefen sind positive Zahlen, Zwillingsgräber negative: −1 ist das erste, so schwer wie Tiefe 4
+export const TWIN_FROM = 3, tierOf = d => (d < 0 ? TWIN_FROM - d : d), depthLevel = d => 1 + (tierOf(d) - 1) * 3;
 export const MAX_LEVEL = 60, BAG = 60;
 
 /* ---------- Waffen ---------- */
@@ -122,7 +123,7 @@ export const canLearn = (S, k) => { const t = TALENTS[k]; return freePoints(S) >
 /* ---------- Held ---------- */
 export function newSave(weapon) {
   const w = makeItem(1, 0, 'waffe', weapon); w.st = { str: 3 }; const eq = { waffe: w }; for (const s of ['ruest', 'stiefel']) { eq[s] = makeItem(1, 0, s); eq[s].st = { aus: 3 }; }
-  return { v: 1, lv: 1, xp: 0, tp: {}, eq, bag: [], iron: 0, dust: 0, max: 0, kills: 0, deaths: 0, runs: 0 };
+  return { v: 1, lv: 1, xp: 0, tp: {}, eq, bag: [], iron: 0, dust: 0, max: 0, twin: 0, kills: 0, deaths: 0, runs: 0 };
 }
 export function calc(S) {
   const W = WEAPONS[S.eq.waffe.w], t = k => S.tp[k] || 0, ab = {}, st = { str: 0, aus: 0, ges: 0, wei: 0 }; let wd = 0, hp = 88 * 1.055 ** (S.lv - 1), ar = 0;
@@ -158,6 +159,13 @@ export const FOES = {
   jarl: { name: 'Jarl Hrodgar der Ruhelose', boss: 1, hp: 25, v: 3.1, r: 1.2, big: 1, atk: [
     { t: 'kegel', at: 4, r: 4.8, a: 0.95, wind: 0.7, rest: 0.8, d: 1.7 }, { t: 'kreis', at: 5, off: 2.8, r: 3.5, wind: 0.95, rest: 0.9, d: 2.3 }, { t: 'sprung', at: 14, min: 5, v: 17, len: 12, w: 1.4, wind: 0.8, rest: 1.1, d: 2 },
     { t: 'ruf', k: 'draugr', n: 3, at: 20, wind: 1, rest: 0.8, cd: 15, ph: 1 }, { t: 'stern', at: 12, n: 6, len: 11, w: 0.9, wind: 1.05, rest: 1, d: 1.9, ph: 2 }] },
+  // Die Zwillingsjarle teilen sich ein Leben. hunt 1 jagt den Gezeichneten und ist nur von hinten verwundbar, hunt 2 jagt den anderen und trägt einen Farbschild
+  wall: { name: 'Hrodmar, der Wall', title: 'Die Zwillingsjarle', boss: 1, hunt: 1, rear: 1, hp: 24, v: 3.7, r: 1.2, big: 1, atk: [
+    { t: 'kegel', at: 4, r: 4.8, a: 0.9, wind: 0.65, rest: 0.8, d: 1.7 }, { t: 'kreis', at: 5, off: 2.6, r: 3.4, wind: 0.9, rest: 1, d: 2.2 }, { t: 'sprung', at: 14, min: 5, v: 16, len: 11, w: 1.4, wind: 0.8, rest: 1.3, d: 1.9 },
+    { t: 'ruf', k: 'draugr', n: 2, at: 20, wind: 1, rest: 0.8, cd: 15 }, { t: 'ring', at: 11, r0: 3.4, r: 9.5, wind: 1.15, rest: 0.9, d: 1.8, ph: 2 }] },
+  jaeger: { name: 'Hrodulf, der Jäger', boss: 1, hunt: 2, hp: 24, v: 3.4, r: 1.1, big: 1, keep: 6, atk: [
+    { t: 'schuss', at: 16, v: 11, n: 3, spread: 0.7, wind: 0.75, rest: 1.3, d: 1.1 }, { t: 'linie', at: 13, len: 14, w: 0.9, wind: 0.85, rest: 1.1, d: 1.6 }, { t: 'kreis', at: 4, off: 0, r: 4, wind: 0.85, rest: 0.9, d: 1.6 },
+    { t: 'regen', at: 16, n: 5, r: 1.9, spread: 6, wind: 1.05, rest: 1, d: 1.4, ph: 2 }] },
   skoll: { name: 'Sköll, der Sonnenjäger', boss: 1, hp: 27, v: 4.6, r: 1.3, big: 1, atk: [
     { t: 'sprung', at: 13, v: 21, len: 10, w: 1.3, chain: 3, wind: 0.55, rest: 1.3, d: 1.7 }, { t: 'kegel', at: 3.6, r: 4.2, a: 0.9, wind: 0.5, rest: 0.6, d: 1.6 }, { t: 'kreis', at: 4.5, off: 0, r: 5, wind: 0.85, rest: 0.9, d: 1.9 },
     { t: 'ruf', k: 'wolf', n: 3, at: 20, wind: 1, rest: 0.7, cd: 16, ph: 1 }, { t: 'regen', at: 16, n: 7, r: 2.1, spread: 7, wind: 1, rest: 0.8, d: 1.6, ph: 2 }] },
@@ -185,14 +193,18 @@ export const THEMES = [
   { name: 'Halle der Frostriesen', icon: '🧊', boss: 'riese', foes: { golem: 2, wolf: 3, geist: 3, rufer: 1.5, bogen: 2 }, floor: ['#7d95ad', '#6b839c'], wall: '#a9c7dd', fog: '#0c1a2c', light: '#bfe0ff', flame: '#5fc4ff', prop: 'eis' },
   { name: 'Wurzeln Yggdrasils', icon: '🐉', boss: 'nidhoegg', foes: { geist: 3, rufer: 2, glut: 2, berserker: 3, hexe: 2, golem: 1 }, floor: ['#4a4560', '#3f3a54'], wall: '#5e5478', fog: '#0f0a1c', light: '#e2c8ff', flame: '#c77bff', prop: 'wurzel' },
 ];
+// Nur zu zweit. Blau ist der Platz des Gastgebers, Gold der des Gastes.
+export const TWIN = { name: 'Zwillingsgrab', icon: '♊', boss: 'wall', twin: true, foes: { draugr: 4, wolf: 3, schild: 2, bogen: 2, berserker: 2, geist: 1.5 }, floor: ['#34323e', '#292733'], wall: '#3b3848', fog: '#08070e', light: '#d9d6ff', flame: '#ffffff', prop: 'zwilling' };
+export const SIDES = [{ n: 'Blau', c: '#4aa8ff' }, { n: 'Gold', c: '#ffc53a' }];
 const ROMAN = ['', '', ' II', ' III', ' IV', ' V', ' VI', ' VII', ' VIII', ' IX', ' X'];
-export const themeOf = d => THEMES[(d - 1) % THEMES.length];
-export const depthName = d => { const n = Math.floor((d - 1) / THEMES.length) + 1; return themeOf(d).name + (ROMAN[n] ?? ' ' + n); };
+export const themeOf = d => (d < 0 ? TWIN : THEMES[(d - 1) % THEMES.length]);
+export const label = d => (d < 0 ? `Stufe ${-d}` : `Tiefe ${d}`), nextOf = d => (d < 0 ? d - 1 : d + 1), isOpen = (S, d) => (d < 0 ? S.max >= TWIN_FROM && -d <= S.twin + 1 : d <= S.max + 1);
+export const depthName = d => { if (d < 0) return TWIN.name + (ROMAN[-d] ?? ' ' + -d); const n = Math.floor((d - 1) / THEMES.length) + 1; return themeOf(d).name + (ROMAN[n] ?? ' ' + n); };
 
 // Geladene Spielstände prüfen: Nur bekannte Felder und gültige Zahlen kommen ins Spiel. Ungültiges ergibt null.
 export function sane(S) {
   const n = (v, a, b, d = a) => (Number.isFinite(+v) ? clamp(Math.round(+v), a, b) : d), txt = (s, l) => String(s ?? '').slice(0, l);
   const item = it => { if (!it || !SLOTS[it.s] || (it.s === 'waffe' && !WEAPONS[it.w])) return null; const o = { id: txt(it.id, 20).replace(/\W/g, '') || newId(), s: it.s, r: n(it.r, 0, 4), l: n(it.l, 1, 999), st: {}, ab: [], up: n(it.up, 0, MAX_UP), n: txt(it.n, 40) }; if (it.s === 'waffe') o.w = it.w; for (const k in STATS) if (it.st?.[k] > 0) o.st[k] = n(it.st[k], 0, 99999); if (Array.isArray(it.ab)) o.ab = it.ab.filter(a => Array.isArray(a) && RUNES[a[0]]).slice(0, 3).map(a => [a[0], n(a[1], 1, 500)]); if (it.fav) o.fav = 1; if (it.neu) o.neu = 1; return o; };
   if (!S || typeof S !== 'object') return null; const o = { v: 1, lv: n(S.lv, 1, MAX_LEVEL), xp: n(S.xp, 0, 1e9), tp: {}, eq: {}, bag: (Array.isArray(S.bag) ? S.bag : []).map(item).filter(Boolean).slice(0, BAG), stamp: txt(S.stamp, 30) };
-  for (const k of ['iron', 'dust', 'max', 'kills', 'deaths', 'runs']) o[k] = n(S[k], 0, 1e9); for (const s in SLOTS) { const it = item(S.eq?.[s]); if (it && it.s === s) o.eq[s] = it; } for (const k in TALENTS) if (S.tp?.[k] > 0) o.tp[k] = n(S.tp[k], 0, TALENTS[k].max); if (spent(o) > o.lv - 1) o.tp = {}; if (Array.isArray(S.run)) o.run = S.run.map(item).filter(Boolean).slice(0, 200); return o.eq.waffe ? o : null;
+  for (const k of ['iron', 'dust', 'max', 'twin', 'kills', 'deaths', 'runs']) o[k] = n(S[k], 0, 1e9); for (const s in SLOTS) { const it = item(S.eq?.[s]); if (it && it.s === s) o.eq[s] = it; } for (const k in TALENTS) if (S.tp?.[k] > 0) o.tp[k] = n(S.tp[k], 0, TALENTS[k].max); if (spent(o) > o.lv - 1) o.tp = {}; if (Array.isArray(S.run)) o.run = S.run.map(item).filter(Boolean).slice(0, 200); return o.eq.waffe ? o : null;
 }

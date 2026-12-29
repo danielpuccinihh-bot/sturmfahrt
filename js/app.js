@@ -13,7 +13,7 @@ import { GrabView } from './grabview.js';
 import { Delve, GrabIdle, Camp } from './grabmode.js';
 import { SaveStore } from './grabsave.js';
 import { makeCamp } from './grabcamp.js';
-import { WEAPONS, depthName } from './grabdata.js';
+import { WEAPONS, depthName, label } from './grabdata.js';
 import { makeLobby } from './kooplobby.js';
 
 const $ = s => document.querySelector(s), ui = $('#ui'), hud = $('#hud');
@@ -33,7 +33,7 @@ const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('
 const num = (v, d = 0) => Number(v).toLocaleString('de-DE', { maximumFractionDigits: d, minimumFractionDigits: d });
 const refresh = () => { S = store.state; };
 // Runengrab zählt Tiefen, die anderen Spiele Zeiten
-const score = (game, v) => (game === 'grab' ? `Tiefe ${num(v)}` : K.fmt(v));
+const score = (game, v) => (game === 'grab' ? `Tiefe ${num(v)}` : game === 'zwilling' ? label(-v) : K.fmt(v)), rune = g => g === 'grab' || g === 'zwilling'; // rune: Ranglisten des Runengrabs
 const myBest = game => K.ranking(S, game).find(r => r.user === me);
 // Gegen wen es geht: der Nächstbessere, für den Ersten die eigene Bestleistung, für Neue der Letzte.
 const goalOf = game => { const R = K.ranking(S, game), i = R.findIndex(r => r.user === me); return i > 0 ? R[i - 1] : i === 0 ? R[0] : R.at(-1) || null; };
@@ -211,7 +211,7 @@ function record(r) {
 // Runengrab: gespeichert wird in der Rangliste nur eine neue tiefste Tiefe
 const grab = new SaveStore(store.mode, swap => { if (!view.startsWith('camp')) return; if (swap) act_dress(); if (!ui.querySelector('input, .gsheet')) show('camp'); }); // die Koop-Seite zeigt nur an, ob es einen Helden gibt
 const act_dress = () => { if (scene instanceof Camp && grab.S) { scene.S = grab.S; scene.dress(); } };
-const delve = (depth, koop) => { audio.unlock(); view = 'race'; pref.mode = 'grab'; scene = null; scene = new Delve({ ...ctx('grab'), save: grab, onEnd: r => { if (scene === r) show('grabend', r); }, score: r => { store.add('run', me, { game: 'grab', time: r.depth, lv: grab.S.lv, w: grab.S.eq.waffe.w, sec: Math.round(r.st.t), ...(r.with && { koop: r.with }) }); refresh(); } }, depth, koop); };
+const delve = (depth, koop) => { audio.unlock(); view = 'race'; pref.mode = 'grab'; scene = null; scene = new Delve({ ...ctx('grab'), save: grab, onEnd: r => { if (scene === r) show('grabend', r); }, score: r => { store.add('run', me, { game: r.depth < 0 ? 'zwilling' : 'grab', time: Math.abs(r.depth), lv: grab.S.lv, w: grab.S.eq.waffe.w, sec: Math.round(r.st.t), ...(r.with && { koop: r.with }) }); refresh(); } }, depth, koop); };
 const lobby = makeLobby({ me: () => player(me), save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, busy: () => view === 'race' || view === 'replay' || view === 'hello', enter: delve });
 const camp = makeCamp({
   koop: () => lobby, save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, isTouch: () => input.isTouch(), dress: act_dress,
@@ -222,9 +222,9 @@ const randomCourse = () => ({ seed: 'z' + Math.floor(Math.random() * 1e6), world
 
 /* ---------- Seiten ---------- */
 const nav = on => `<nav class="nav">${[['home', 'Spielen'], ['scores', 'Highscores'], ['more', 'Mehr']].map(([k, n]) => `<button data-a="go" data-v="${k}" class="${on === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
-const tabs = (on, a) => `<div class="modes" role="group" aria-label="Spiel">${Object.entries(GAMES).map(([k, g]) => `<button data-a="${a}" data-v="${k}" class="${on === k ? 'on' : ''}"><i>${g.icon}</i>${g.name}</button>`).join('')}</div>`;
+const tabs = (on, a) => `<div class="modes" role="group" aria-label="Spiel">${Object.entries(GAMES).filter(([, g]) => !g.in).map(([k, g]) => `<button data-a="${a}" data-v="${k}" class="${on === k ? 'on' : ''}"><i>${g.icon}</i>${g.name}</button>`).join('')}</div>`;
 const one = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : r.game === 'grab' ? `${depthName(r.time)} · Level ${num(r.lv || 1)} · ${WEAPONS[r.w]?.short || ''}${r.koop ? ` · mit ${esc(r.koop)}` : ''}` : `${r.kills} besiegt · Serie ${r.streak}`);
+const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : rune(r.game) ? `${depthName(r.game === 'grab' ? r.time : -r.time)} · Level ${num(r.lv || 1)} · ${WEAPONS[r.w]?.short || ''}${r.koop ? ` · mit ${esc(r.koop)}` : ''}` : `${r.kills} besiegt · Serie ${r.streak}`);
 const howPage = { schiff: 'how', auto: 'carhow', klinge: 'klingehow', grab: 'grabhow' };
 let draft = null;
 
@@ -246,7 +246,7 @@ const pages = {
   },
   scores() {
     const R = K.ranking(S, board);
-    return `<main class="page"><h2>Highscores</h2>${tabs(board, 'board')}${R.length ? `<div class="list">${R.map((r, i) => `<${board === 'grab' ? 'div' : 'button'} class="li ${r.user === me ? 'me' : ''}" ${board === 'grab' ? '' : `data-a="run" data-v="${esc(r.id)}" aria-label="Replay von ${esc(r.user)} ansehen"`}><span class="pl">${i + 1}</span>${sail(r.user)}<div><b>${esc(r.user)}</b><span class="dim sm">${detail(r)}</span></div><span class="pts num">${score(board, r.time)}</span>${board === 'grab' ? '</div>' : '<span class="see">▶</span></button>'}`).join('')}</div><p class="dim sm" style="margin-top:12px">${board === 'grab' ? 'Es zählt die tiefste geschaffte Tiefe, bei Gleichstand, wer sie zuerst erreicht hat.' : 'Antippen zeigt das Replay.'}</p>${board !== 'klinge' && board !== 'grab' && R.length > 1 ? '<div class="stack"><button class="btn" data-a="all">Alle gleichzeitig ansehen</button></div>' : ''}` : '<p class="dim" style="margin-top:14px">Noch kein Eintrag. Der erste Lauf ist automatisch der Highscore.</p>'}</main>${nav('scores')}`;
+    return `<main class="page"><h2>Highscores</h2>${tabs(GAMES[board].in || board, 'board')}${rune(board) ? `<div class="gtabs" style="margin-bottom:14px">${[['grab', 'Allein und zu zweit'], ['zwilling', '♊ Zwillingsgräber']].map(([k, n]) => `<button data-a="board" data-v="${k}" class="${board === k ? 'on' : ''}">${n}</button>`).join('')}</div>` : ''}${R.length ? `<div class="list">${R.map((r, i) => `<${rune(board) ? 'div' : 'button'} class="li ${r.user === me ? 'me' : ''}" ${rune(board) ? '' : `data-a="run" data-v="${esc(r.id)}" aria-label="Replay von ${esc(r.user)} ansehen"`}><span class="pl">${i + 1}</span>${sail(r.user)}<div><b>${esc(r.user)}</b><span class="dim sm">${detail(r)}</span></div><span class="pts num">${score(board, r.time)}</span>${rune(board) ? '</div>' : '<span class="see">▶</span></button>'}`).join('')}</div><p class="dim sm" style="margin-top:12px">${board === 'zwilling' ? 'Es zählt die höchste geschaffte Stufe. Zwillingsgräber gibt es nur zu zweit.' : board === 'grab' ? 'Es zählt die tiefste geschaffte Tiefe, bei Gleichstand, wer sie zuerst erreicht hat.' : 'Antippen zeigt das Replay.'}</p>${board !== 'klinge' && !rune(board) && R.length > 1 ? '<div class="stack"><button class="btn" data-a="all">Alle gleichzeitig ansehen</button></div>' : ''}` : '<p class="dim" style="margin-top:14px">Noch kein Eintrag. Der erste Lauf ist automatisch der Highscore.</p>'}</main>${nav('scores')}`;
   },
   result(r) {
     const R = K.ranking(S, r.game), pl = R.findIndex(x => x.user === me) + 1, x = r.extra, b = r.before, d = b ? Math.abs(r.time - b.time) : 0, long = GAMES[r.game].longer;
