@@ -77,7 +77,7 @@ const zoneMat = () => new THREE.ShaderMaterial({
     else { float a = atan(p.y, p.x), w = r * (0.86 + 0.07 * sin(a * 5.0 + uT * 2.0) + 0.05 * sin(a * 9.0 - uT * 3.0)); d = w - length(p); if (d < 0.0) discard; float b = 0.5 + 0.5 * sin(p.x * 5.0 + uT * 3.0) * sin(p.y * 5.0 - uT * 2.3); gl_FragColor = vec4(uC * (0.75 + b * 0.8), uA * (0.4 + 0.3 * b)); return; }
     if (d < 0.0) discard; float edge = 1.0 - smoothstep(0.05, 0.16, d), fill = f < uP ? 0.42 : 0.15; gl_FragColor = vec4(uC * (1.0 + edge * 0.5), uA * max(edge * 0.9, fill)); }`,
 });
-const SHAPE = { kreis: 0, ring: 1, kegel: 2, linie: 3 }, POOLC = { gift: '#7be04a', feuer: '#ff7a1e', regen: '#cfe6ff' };
+const SHAPE = { kreis: 0, ring: 1, kegel: 2, linie: 3 }, POOLC = { gift: '#7be04a', feuer: '#ff7a1e', regen: '#cfe6ff', hain: '#4fe6ff' };
 function arcGeo(half, r0, seg = 22) { const P = [], C = [], I = []; for (let i = 0; i <= seg; i++) { const a = -half + 2 * half * i / seg, k = (i / seg) ** 1.6; for (const [r, b] of [[r0, 0], [1, 1]]) { P.push(Math.cos(a) * r, 0, Math.sin(a) * r); C.push(k * b, k * b, k * b); } if (i) { const j = i * 2; I.push(j - 2, j - 1, j, j - 1, j + 1, j); } } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setIndex(I); return g; }
 
 export class GrabView {
@@ -179,7 +179,7 @@ export class GrabView {
 
     /* Gefahrenflächen und Pfützen */
     let zi = 0; const zone = (shape, x, z, a, sx, sz, p, al, inn, col, y) => { const m = this.zones[zi++]; if (!m) return; m.visible = true; m.position.set(x, y + zi * 0.0012, z); m.rotation.y = -a; m.scale.set(sx, 1, sz); const U = m.material.uniforms; U.uS.value = shape; U.uD.value.set(sx, sz); U.uP.value = p; U.uA.value = al; U.uI.value = inn; U.uT.value = t; U.uC.value.set(col); };
-    for (const g of st.G) if (near(g.x, g.y)) { zone(4, g.x, g.y, 0, g.r * 2, g.r * 2, 0, Math.min(1, g.t * 2) * (g.mine ? 0.55 : 1), 0, POOLC[g.kind], 0.04); if (dt && rnd() < dt * 14) { const a = rnd() * TAU, q = rnd() * g.r; if (g.kind === 'regen') this.sparks.emit(g.x + Math.cos(a) * q, 5, g.y + Math.sin(a) * q, 0, -22, 0, 0.25, new C3('#fff')); else this.sparks.emit(g.x + Math.cos(a) * q, 0.2, g.y + Math.sin(a) * q, 0, 4, 0, 0.45, new C3(POOLC[g.kind])); } }
+    for (const g of st.G) if (near(g.x, g.y)) { zone(4, g.x, g.y, 0, g.r * 2, g.r * 2, 0, Math.min(1, g.t * 2) * (g.mine && g.kind !== 'hain' ? 0.55 : 1), 0, POOLC[g.kind], 0.04); if (dt && rnd() < dt * 14) { const a = rnd() * TAU, q = rnd() * g.r; if (g.kind === 'regen') this.sparks.emit(g.x + Math.cos(a) * q, 5, g.y + Math.sin(a) * q, 0, -22, 0, 0.25, new C3('#fff')); else this.sparks.emit(g.x + Math.cos(a) * q, 0.2, g.y + Math.sin(a) * q, 0, 4, 0, 0.45, new C3(POOLC[g.kind])); } }
     for (const z of st.Z) { if (!near(z.x, z.y)) continue; const p = 1 - z.t / z.T, col = z.mine ? z.col || '#ffe07a' : z.slow ? '#5fb8ff' : '#ff3a22', al = z.mine ? 0.5 : 0.95; if (z.s === 'linie') zone(3, z.x + Math.cos(z.a) * z.len / 2, z.y + Math.sin(z.a) * z.len / 2, z.a, z.len, z.w * 2, p, al, 0, col, 0.06); else zone(SHAPE[z.s], z.x, z.y, z.a || 0, z.r * 2, z.r * 2, p, al, z.s === 'ring' ? z.r0 : z.s === 'kegel' ? Math.min(z.w, 3.14) : 0, col, 0.06); }
     // Zwillingsgrab: Runen laden, Rückkehr am Seelenband, eigene Farbe und der Gejagte
     if (st.twin) {

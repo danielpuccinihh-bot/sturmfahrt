@@ -3,7 +3,7 @@
 import * as G from './grab.js';
 import * as D from './grabdata.js';
 
-export const VERSION = 2, HOST = 0, GUEST = 1, SEND = 0.05; // VERSION hochzählen, wenn sich Nachrichten oder Regeln ändern
+export const VERSION = 3, HOST = 0, GUEST = 1, SEND = 0.05; // VERSION hochzählen, wenn sich Nachrichten oder Regeln ändern
 const r2 = v => Math.round(v * 100) / 100, lerp = (a, b, u) => a + (b - a) * u, num = v => (Number.isFinite(+v) ? +v : 0), FAR = 32;
 
 /* ---------- Spieler ---------- */

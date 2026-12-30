@@ -47,7 +47,7 @@ export function makeCamp(app) {
     },
     runen() {
       const s = S(), on = D.calc(s).ab, all = Object.keys(RUNES), has = all.filter(k => on[k] || s.bag.some(i => i.ab.some(a => a[0] === k))).length, part = (head, text, keys) => `<h4>${head}</h4><p class="dim sm">${text}</p><div>${keys.map(k => runeRow(k, on, s.bag)).join('')}</div>`;
-      return `<p><b>${has} von ${all.length} Runen</b> hast du gerade angelegt oder im Beutel.</p>${part('Runen', 'Ab Seltenheit Selten auf jedem Teil, manchmal schon auf Magischem. Je seltener das Teil, desto stärker meist die Rune.', all.filter(k => !RUNES[k].leg))}${part('Nur auf Legendärem', 'Auf Rüstung und Schmuck, nie auf Waffen.', all.filter(k => RUNES[k].leg === 1))}${part('Waffenrunen', 'Jede legendäre Waffe trägt die Rune ihrer Art.', all.filter(k => RUNES[k].leg === 2))}`;
+      return `<p><b>${has} von ${all.length} Runen</b> hast du gerade angelegt oder im Beutel.</p>${part('Runen', 'Ab Seltenheit Selten auf jedem Teil, manchmal schon auf Magischem. Je seltener das Teil, desto stärker meist die Rune.', all.filter(k => !RUNES[k].leg && !RUNES[k].heal))}${part('Heilrunen', 'Genauso häufig wie die anderen Runen.', all.filter(k => RUNES[k].heal))}${part('Nur auf Legendärem', 'Auf Rüstung und Schmuck, nie auf Waffen.', all.filter(k => RUNES[k].leg === 1))}${part('Waffenrunen', 'Jede legendäre Waffe trägt die Rune ihrer Art.', all.filter(k => RUNES[k].leg === 2))}`;
     },
     talent() {
       const s = S(), free = D.freePoints(s), sp = D.spent(s);

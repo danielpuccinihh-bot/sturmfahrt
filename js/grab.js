@@ -122,6 +122,10 @@ function twins(st, dt) {
 
 /* ---------- Schaden am Gegner ---------- */
 function wake(st, e) { if (e.s !== 'sleep') return; for (const o of st.E) if (o.room === e.room && o.s === 'sleep') { o.s = 'go'; o.tm = 0.15 + R() * 0.5; } if (e.k !== st.boss?.k) st.ev.push({ k: 'alarm', x: e.x, y: e.y }); }
+const fight = st => st.E.some(e => e.hp > 0 && e.s !== 'sleep' && Math.hypot(e.x - st.h.x, e.y - st.h.y) < 14);
+const bless = (st, v) => { const h = st.h; if (!v || h.down || h.hp >= h.max) return; heal(st, h.max * v / 100); st.ev.push({ k: 'heal', x: h.x, y: h.y }); }; // Heilrunen: Anteil am eigenen Leben
+// Nornenrune: höchstens einmal je Ausweichen
+const dodge = st => { const h = st.h; if (h.roll > 0 && !h.dodged && st.P.ab.norne) { h.dodged = true; bless(st, st.P.ab.norne); } };
 function heal(st, v) { const h = st.h; if (st.done || h.down) return; h.hp = Math.min(h.max, h.hp + v); }
 function raw(st, e, d, o = {}) {
   if (e.hp <= 0 || st.done || e.s === 'seele') return; if (blind(st, e)) return deny(st, e); if (e.aff.includes('stein')) d *= 0.65; if (e.s === 'blinkout') return;
@@ -154,7 +158,7 @@ function kill(st, e) {
   const { P, h } = st, f = FOES[e.k]; e.hp = 0; st.kills++; st.Z = st.Z.filter(z => z.own !== e.id); st.ev.push({ k: 'kill', x: e.x, y: e.y, foe: e.k, dx: e.kx, dy: e.ky, elite: e.elite, boss: f.boss });
   each(st, q => { const S = st.S; S.kills++; const xp = D.foeXp(e.lv) * D.xpFactor(e.lv, S.lv) * (f.boss ? 14 : f.cost * (e.elite ? 3 : 1)) * (e.sum ? 0.3 : 1); st.xp += Math.round(xp); const up = D.addXp(S, xp);
     if (up) { st.ups += up; st.P = D.calc(S); q.max = st.P.hp; if (!q.down) q.hp = q.max; st.ev.push({ k: 'level', n: S.lv }); } }, true);
-  if (P.raserei) { h.rage = Math.min(10, h.rage + 1); h.rageT = 5; } if (P.ab.eile) h.fast = 3; if (P.ab.knall) boom(st, e.x, e.y, 2.6, P.ab.knall / 100, '#ffb25a'); if (P.ab.seuche) st.G.push({ mine: true, u: st.u, x: e.x, y: e.y, r: 2.1 * P.size, t: 3.5, tick: 0, m: P.ab.seuche / 200, kind: 'gift' }); if (P.ab.m_dolche) h.s1 = 0;
+  if (P.raserei) { h.rage = Math.min(10, h.rage + 1); h.rageT = 5; } if (P.ab.eile) h.fast = 3; bless(st, P.ab.segen); if (P.ab.knall) boom(st, e.x, e.y, 2.6, P.ab.knall / 100, '#ffb25a'); if (P.ab.seuche) st.G.push({ mine: true, u: st.u, x: e.x, y: e.y, r: 2.1 * P.size, t: 3.5, tick: 0, m: P.ab.seuche / 200, kind: 'gift' }); if (P.ab.m_dolche) h.s1 = 0;
   if (e.aff.includes('split')) for (let i = 0; i < 10; i++) shoot(st, e, i / 10 * TAU, 8, 0.8, 'feuer');
   if (f.boss) {
     // Freigeschaltet wird immer nur die nächste Tiefe: Wer mitgenommen wird, überspringt keine
@@ -165,7 +169,7 @@ function kill(st, e) {
 
 /* ---------- Schaden am Helden ---------- */
 function hurt(st, d, by, o = {}) {
-  const { h, P } = st; if (h.inv > 0 || h.down || st.done) return; d *= D.foeDmg(by.lv) * (1 + (P.frail || 0)) * (1 - P.guard) * (1 - D.armor(P.ar, by.lv)) * (0.92 + R() * 0.16);
+  const { h, P } = st; if (h.inv > 0 && !o.dot) dodge(st); if (h.inv > 0 || h.down || st.done) return; d *= D.foeDmg(by.lv) * (1 + (P.frail || 0)) * (1 - P.guard) * (1 - D.armor(P.ar, by.lv)) * (0.92 + R() * 0.16);
   if (h.wall > 0) { d *= 0.25; if (o.e) hit(st, o.e, 0.5, { push: 5 }); st.ev.push({ k: 'block', x: h.x, y: h.y }); }
   else if (h.shield) { h.shield = 0; h.scd = P.ab.schild; h.inv = 0.4; st.ev.push({ k: 'absorb', x: h.x, y: h.y }); return; }
   if (o.slow || by.aff?.includes('eis')) h.slow = 1.6; h.hp -= d; h.inv = o.dot ? 0 : 0.14; h.hurtT = 0.3; if (by.aff?.includes('blut') && by.hp > 0) by.hp = Math.min(by.max, by.hp + by.max * 0.08); if (P.ab.dorn && o.e?.hp > 0) hit(st, o.e, P.ab.dorn / 100, { push: 2 }); st.ev.push({ k: 'hurt', v: d, dot: o.dot, x: h.x, y: h.y });
@@ -241,13 +245,16 @@ function cast(st, i, inp) {
   else if (s.id === 'schatten') { const e = target(st, 10, inp.aim == null) || null; if (e) { const q = Math.atan2(e.y - h.y, e.x - h.x), r = FOES[e.k].r + 0.8; for (const o of [0, 1, -1, 2, 3.14]) { const x = e.x + Math.cos(q + o) * r, y = e.y + Math.sin(q + o) * r; if (!box(st, x, y, 0.4)) { h.x = h.px = x; h.y = h.py = y; break; } } h.face = Math.atan2(e.y - h.y, e.x - h.x); h.inv = Math.max(h.inv, 0.35); st.ev.push({ k: 'blink', x: h.x, y: h.y }); hit(st, e, 2.7, { crit: true, skill: 1, proc: 1 }); } else { dash(st, a, 5, 26, { m: 1.5, w: 1 }); h.inv = Math.max(h.inv, 0.3); } }
   else if (s.id === 'klingen') for (let j = 0; j < 12; j++) mine(st, a + j / 12 * TAU, { v: 18, r: 0.4 * k, kind: 'messer', m: 1.15, skill: 1, proc: 1, t: 0.45, pierce: 2 }); else if (s.id === 'blitz') { const e = target(st, 13, 1); if (e) { chain(st, { id: 0, x: h.x, y: h.y, hp: 1 }, 0, 0); const n = ab.m_stab ? 12 : 6; chain(st, { id: 0, x: (h.x + e.x * 3) / 4, y: (h.y + e.y * 3) / 4 }, n, 1.75, { skill: 1, first: 1 }); st.ev.push({ k: 'chain', pts: [[h.x, h.y], [e.x, e.y]] }); } else h.s1 = 0.3; }
   else if (s.id === 'nova') { area(st, h.x, h.y, 5.5 * k, 1.6, { skill: 1, push: 6 }); for (const e of st.E) if (e.hp > 0 && Math.hypot(e.x - h.x, e.y - h.y) < 5.5 * k + 1) stun(st, e, 2.2, true); st.ev.push({ k: 'boom', x: h.x, y: h.y, r: 5.5 * k, col: '#9fe0ff' }); }
+  if (h[key] !== 0.3 && fight(st)) bless(st, ab.mond); // 0,3 s: Kettenblitz ohne Ziel
 }
 // inp: { mx, my: Laufen −1…1, atk, aim: Winkel oder null (sucht das Ziel selbst), dist, roll, s1, s2, pot }
 function hero(st, inp) {
-  const { h, P } = st, dt = DT; h.px = h.x; h.py = h.y; for (const k of ['cd', 'rcd', 's1', 's2', 'inv', 'slow', 'fast', 'pcd', 'hurtT', 'comboT', 'wall']) if (h[k] > 0) h[k] -= dt; if (h.rageT > 0 && (h.rageT -= dt) <= 0) h.rage = 0;
+  const { h, P } = st, dt = DT; h.px = h.x; h.py = h.y; for (const k of ['cd', 'rcd', 's1', 's2', 'inv', 'slow', 'fast', 'pcd', 'hurtT', 'comboT', 'wall', 'gcd']) if (h[k] > 0) h[k] -= dt; if (h.rageT > 0 && (h.rageT -= dt) <= 0) h.rage = 0;
   if (P.ab.schild && !h.shield && (h.scd -= dt) <= 0) h.shield = 1; if (h.sw && (h.sw.t += dt) > h.sw.T) h.sw = null; const ml = Math.hypot(inp.mx, inp.my), f = Math.max(1, ml), mx = inp.mx / f, my = inp.my / f;
-  if (inp.pot && h.pots > 0 && h.pcd <= 0 && h.hp < h.max) { h.pots--; h.pcd = 1.5; heal(st, h.max * 0.45 * P.heal); st.ev.push({ k: 'pot' }); }
-  if (inp.roll && h.rcd <= 0 && !h.dash) { const a = ml > 0.15 ? Math.atan2(my, mx) : h.face; h.whirl = 0; h.roll = 0.3; h.rcd = P.roll; h.rx = Math.cos(a); h.ry = Math.sin(a); h.inv = Math.max(h.inv, 0.36); h.sw = null; if (P.ab.spur) boom(st, h.x, h.y, 3, P.ab.spur / 100, '#b06bff', 0.3); st.ev.push({ k: 'roll', x: h.x, y: h.y }); }
+  if (inp.pot && h.pots > 0 && h.pcd <= 0 && h.hp < h.max) { h.pots--; h.pcd = 1.5; if (P.ab.kraut) h.brew = 6; heal(st, h.max * 0.45 * P.heal); st.ev.push({ k: 'pot' }); }
+  if (h.brew > 0) { h.brew -= dt; heal(st, h.max * (P.ab.kraut || 0) / 100 * dt / 6); }
+  if (P.ab.hain && h.hp < h.max * 0.5 && !(h.gcd > 0) && fight(st)) { h.gcd = 25; st.G.push({ mine: true, u: st.u, x: h.x, y: h.y, r: 2.8, t: 4, tick: 0.25, kind: 'hain', heal: P.ab.hain / 100 / 15 }); }
+  if (inp.roll && h.rcd <= 0 && !h.dash) { const a = ml > 0.15 ? Math.atan2(my, mx) : h.face; h.whirl = 0; h.roll = 0.3; h.dodged = false; h.rcd = P.roll; h.rx = Math.cos(a); h.ry = Math.sin(a); h.inv = Math.max(h.inv, 0.36); h.sw = null; if (P.ab.spur) boom(st, h.x, h.y, 3, P.ab.spur / 100, '#b06bff', 0.3); st.ev.push({ k: 'roll', x: h.x, y: h.y }); }
   if (h.dash) { const d = h.dash; if (!move(st, h, d.x * d.v * dt, d.y * d.v * dt, 0.45)) d.t = Math.min(d.t, 0.02); for (const e of st.E) if (e.hp > 0 && !d.hit.includes(e.id) && Math.hypot(e.x - h.x, e.y - h.y) < d.w + FOES[e.k].r) { d.hit.push(e.id); hit(st, e, d.m, { skill: 1, proc: 1, stun: d.stun, push: 9 }); } if ((d.t -= dt) <= 0) { if (d.end) boom(st, h.x, h.y, 4.5, 2.2, '#ffe07a'); h.dash = null; } h.vx = h.vy = 0; return; }
   if (h.roll > 0) { h.roll -= dt; move(st, h, h.rx * 14.5 * dt, h.ry * 14.5 * dt, 0.45); h.vx = h.rx * 5; h.vy = h.ry * 5; return; }
   if (inp.s1) cast(st, 0, inp); if (inp.s2) cast(st, 1, inp); if (h.dash) return;
@@ -282,13 +289,13 @@ function rest(st, dt, near) {
   const Z = st.Z; st.Z = []; for (const z of Z) { if ((z.t -= dt) > 0) { st.Z.push(z); continue; } use(st, z.u || 0); if (z.mine) { for (const e of st.E) if (e.hp > 0 && inZone(z, e.x, e.y, FOES[e.k].r)) hit(st, e, z.m, { x: z.x, y: z.y, skill: 1, stun: z.stun, push: 5 }); st.ev.push({ k: 'boom', x: z.x, y: z.y, r: z.r || 2, col: z.col, line: z.s === 'linie' ? [z.a, z.len] : null }); continue; }
     if (z.d) each(st, h => { if (inZone(z, h.x, h.y, 0.3)) hurt(st, z.d, z.by, { e: z.by, slow: z.slow }); }); if (z.d) st.ev.push({ k: 'zone', z }); const pk = z.pool || (z.by.aff.includes('brand') && z.d ? 'feuer' : ''); if (pk) { if (z.s === 'kreis') pool(st, z.x, z.y, z.r * 0.85, z.by, pk); else for (let q = 2; q < (z.len || z.r); q += 2.6) { const x = z.x + Math.cos(z.a) * q, y = z.y + Math.sin(z.a) * q; if (tile(st, x, y) === FLOOR) pool(st, x, y, 1.4, z.by, pk); } } }
   /* Pfützen: Gift, Feuer, Pfeilregen */
-  const burnt = []; st.G = st.G.filter(g => { g.t -= dt; use(st, g.u || 0); if ((g.tick -= dt) <= 0) { g.tick = g.mine ? 0.25 : 0.4; if (g.mine) for (const e of st.E) { if (e.hp > 0 && e.s !== 'sleep' && Math.hypot(e.x - g.x, e.y - g.y) < g.r + FOES[e.k].r) { hit(st, e, g.m * (g.kind === 'gift' ? 0.5 : 1), { push: 0, skill: g.skill, slow: g.slow }); if (g.burn) { e.burn = 2; e.bu = st.u; e.bd = Math.max(e.bd, st.P.dmg * 0.3); } } } else each(st, (h, i) => { if (!burnt[i] && Math.hypot(h.x - g.x, h.y - g.y) < g.r) { burnt[i] = true; hurt(st, g.d, g.by, { dot: 1 }); } }); } return g.t > 0; });
+  const burnt = []; st.G = st.G.filter(g => { g.t -= dt; use(st, g.u || 0); if ((g.tick -= dt) <= 0) { g.tick = g.mine ? 0.25 : 0.4; if (g.heal) each(st, h => { if (Math.hypot(h.x - g.x, h.y - g.y) < g.r) heal(st, h.max * g.heal); }); else if (g.mine) for (const e of st.E) { if (e.hp > 0 && e.s !== 'sleep' && Math.hypot(e.x - g.x, e.y - g.y) < g.r + FOES[e.k].r) { hit(st, e, g.m * (g.kind === 'gift' ? 0.5 : 1), { push: 0, skill: g.skill, slow: g.slow }); if (g.burn) { e.burn = 2; e.bu = st.u; e.bd = Math.max(e.bd, st.P.dmg * 0.3); } } } else each(st, (h, i) => { if (!burnt[i] && Math.hypot(h.x - g.x, h.y - g.y) < g.r) { burnt[i] = true; hurt(st, g.d, g.by, { dot: 1 }); } }); } return g.t > 0; });
   /* Geschosse */
   const A = st.A; st.A = []; for (const a of A) {
     use(st, a.mine ? a.u : quarry(st, (a.q ||= { s: 'go', x: 0, y: 0 }, a.q.x = a.x, a.q.y = a.y, a.q))); const h = st.h; a.px = a.x; a.py = a.y; a.t -= dt; if (a.home) { let X = h.x, Y = h.y, ok = !a.mine; if (a.mine) { let bd = 7; for (const e of st.E) { if (e.hp <= 0 || e.s === 'sleep') continue; const d = Math.hypot(e.x - a.x, e.y - a.y); if (d < bd) { bd = d; X = e.x; Y = e.y; ok = true; } } } if (ok) { const v = Math.hypot(a.vx, a.vy), w = Math.atan2(a.vy, a.vx); let q = Math.atan2(Y - a.y, X - a.x) - w; q -= Math.round(q / TAU) * TAU; const n = w + clamp(q, -a.home * dt, a.home * dt); a.vx = Math.cos(n) * v; a.vy = Math.sin(n) * v; } }
     a.x += a.vx * dt; a.y += a.vy * dt; let dead = a.t <= 0 || tile(st, a.x, a.y) !== FLOOR;
     if (a.mine) { for (const e of st.E) { if (e.hp <= 0 || e.s === 'rise' || e.s === 'seele' || a.hit.includes(e.id) || Math.hypot(e.x - a.x, e.y - a.y) > a.r + FOES[e.k].r) continue; a.hit.push(e.id); if (a.splash) { area(st, a.x, a.y, a.splash, a.m, { proc: a.proc, push: 2 }); dead = true; } else { hit(st, e, a.m, { proc: a.proc, skill: a.skill, x: a.x - a.vx * 0.05, y: a.y - a.vy * 0.05 }); if (!(a.pierce-- > 0)) dead = true; } if (dead) break; } if (dead && a.splash) st.ev.push({ k: 'boom', x: a.x, y: a.y, r: a.splash, col: '#8fd0ff', small: 1 }); }
-    else each(st, h => { if (dead || a.mine || Math.hypot(h.x - a.x, h.y - a.y) >= a.r + 0.4) return; if (h.wall > 0) { a.mine = true; a.u = st.u; a.hit = []; a.m = 1; a.vx *= -1.3; a.vy *= -1.3; a.home = 0; a.t = 1; } else if (h.inv <= 0) { hurt(st, a.d, a.by); dead = true; } });
+    else each(st, h => { if (dead || a.mine || Math.hypot(h.x - a.x, h.y - a.y) >= a.r + 0.4) return; if (h.wall > 0) { a.mine = true; a.u = st.u; a.hit = []; a.m = 1; a.vx *= -1.3; a.vy *= -1.3; a.home = 0; a.t = 1; } else if (h.inv <= 0) { hurt(st, a.d, a.by); dead = true; } else dodge(st); });
     if (!dead) st.A.push(a);
   }
   st.E = st.E.filter(e => e.hp > 0);
