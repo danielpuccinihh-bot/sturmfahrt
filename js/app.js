@@ -1,5 +1,5 @@
 // Ablauf und Oberfläche: Spiel wählen, spielen, Highscore, Replay.
-import { CFG, PLACES, COLORS, EMBLEMS, SEEDS, WORLDS } from './config.js';
+import { CFG, PLACES, SEEDS, WORLDS } from './config.js';
 import * as K from './core.js';
 import { World, Ship } from './render.js';
 import { Store, local, diceWeather, fillDemo } from './net.js';
@@ -15,6 +15,7 @@ import { SaveStore } from './grabsave.js';
 import { makeCamp } from './grabcamp.js';
 import { WEAPONS, depthName, label } from './grabdata.js';
 import { makeLobby } from './kooplobby.js';
+import { makeCrew } from './crew.js';
 
 const $ = s => document.querySelector(s), ui = $('#ui'), hud = $('#hud');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -25,6 +26,7 @@ const pref = Object.assign({ steer: 'tilt', sens: 1, mute: false, taught: false,
 if (!GAMES[pref.mode]) pref.mode = 'schiff';
 const savePref = () => local.set(PK + 'pref', pref);
 let me = DEMO ? 'Du' : local.get(PK + 'me', null);
+let here = DEMO ? ['Du', 'Lotte'] : local.get(PK + 'here', null) || (me ? [me] : []); // Spieler auf diesem Gerät
 let S, gfx, scene = null, view = 'home', board = pref.mode, busy = false;
 
 const player = n => S.players[n] || { name: n, color: '#f0ece0', emblem: '⚓' };
@@ -209,7 +211,7 @@ function record(r) {
   if (r.newBest) { if (r.ranked) { store.add('run', me, data, r.track); refresh(); } else if (r.course0) r.course0.best = r.run; }
 }
 // Runengrab: gespeichert wird in der Rangliste nur eine neue tiefste Tiefe
-const grab = new SaveStore(store.mode, swap => { if (!view.startsWith('camp')) return; if (swap) act_dress(); if (!ui.querySelector('input, .gsheet')) show('camp'); }); // die Koop-Seite zeigt nur an, ob es einen Helden gibt
+const grab = new SaveStore(store.mode, swap => { if (view === 'crew') return show('crew'); if (!view.startsWith('camp')) return; if (swap) act_dress(); if (!ui.querySelector('input, .gsheet')) show('camp'); }); // die Koop-Seite zeigt nur an, ob es einen Helden gibt
 const act_dress = () => { if (scene instanceof Camp && grab.S) { scene.S = grab.S; scene.dress(); } };
 const delve = (depth, koop) => { audio.unlock(); view = 'race'; pref.mode = 'grab'; scene = null; scene = new Delve({ ...ctx('grab'), save: grab, onEnd: r => { if (scene === r) show('grabend', r); }, score: r => { store.add('run', me, { game: r.depth < 0 ? 'zwilling' : 'grab', time: Math.abs(r.depth), lv: grab.S.lv, w: grab.S.eq.waffe.w, sec: Math.round(r.st.t), ...(r.with && { koop: r.with }) }); refresh(); } }, depth, koop); };
 const lobby = makeLobby({ me: () => player(me), save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, busy: () => view === 'race' || view === 'replay' || view === 'hello', enter: delve });
@@ -217,31 +219,27 @@ const camp = makeCamp({
   koop: () => lobby, save: grab, toast, show: (v, a) => show(v, a), view: () => view, scene: () => scene, isTouch: () => input.isTouch(), dress: act_dress,
   enter(depth) { if (lobby.mate) { audio.unlock(); lobby.start(depth); } else delve(depth); },
 });
+const crew = makeCrew({
+  me: () => me, setMe(n) { if (me && me !== n && lobby.busy) lobby.act.kend(); me = n; if (!DEMO) local.set(PK + 'me', me); refresh(); }, get here() { return here; }, keepHere(l) { here = l; if (!DEMO) local.set(PK + 'here', l); },
+  state: () => S, savePlayer(n, look) { store.add('player', n, look); refresh(); }, save: grab, sail, player, score, nav: on => nav(on), show: (v, a) => show(v, a), toast, wish: params.get('ich') || '', invited: () => lobby.invited,
+  camp() { audio.unlock(); pref.mode = 'grab'; savePref(); camp.reset(); camp.act.gcamp(); },
+});
 function ended(r) { if (scene !== r) return; hud.hidden = true; show('result', r); }
 const randomCourse = () => ({ seed: 'z' + Math.floor(Math.random() * 1e6), world: { place: PLACES[Math.floor(Math.random() * PLACES.length)], weather: diceWeather() }, best: null });
 
 /* ---------- Seiten ---------- */
-const nav = on => `<nav class="nav">${[['home', 'Spielen'], ['scores', 'Highscores'], ['more', 'Mehr']].map(([k, n]) => `<button data-a="go" data-v="${k}" class="${on === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
 const tabs = (on, a) => `<div class="modes" role="group" aria-label="Spiel">${Object.entries(GAMES).filter(([, g]) => !g.in).map(([k, g]) => `<button data-a="${a}" data-v="${k}" class="${on === k ? 'on' : ''}"><i>${g.icon}</i>${g.name}</button>`).join('')}</div>`;
+const nav = on => `<nav class="nav">${[['home', 'Spielen'], ['scores', 'Highscores'], ['crew', 'Spieler'], ['more', 'Mehr']].map(([k, n]) => `<button data-a="go" data-v="${k}" class="${on === k ? 'on' : ''}">${n}</button>`).join('')}</nav>`;
 const one = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 const detail = r => (r.game === 'schiff' ? `${one(r.jumps, 'Sprung', 'Sprünge')} · ${r.vmax} km/h` : r.game === 'auto' ? `${one(r.drifts, 'Turbo', 'Turbos')} · ${r.vmax} km/h` : rune(r.game) ? `${depthName(r.game === 'grab' ? r.time : -r.time)} · Level ${num(r.lv || 1)} · ${WEAPONS[r.w]?.short || ''}${r.koop ? ` · mit ${esc(r.koop)}` : ''}` : `${r.kills} besiegt · Serie ${r.streak}`);
 const howPage = { schiff: 'how', auto: 'carhow', klinge: 'klingehow', grab: 'grabhow' };
-let draft = null;
 
 const pages = {
-  ...camp.pages, ...lobby.pages,
-  hello() {
-    const d = (draft ||= { name: me || params.get('ich') || '', color: me ? player(me).color : COLORS[Math.floor(Math.random() * 11)], emblem: me ? player(me).emblem : EMBLEMS[Math.floor(Math.random() * EMBLEMS.length)] });
-    return `<main class="page"><h2>${me ? 'Dein Aussehen' : 'Wer spielt?'}</h2><p class="dim">${me ? 'Farbe und Wappen gelten in allen Spielen.' : 'Vier Spiele, ein Ziel: der Highscore.'}</p>
-    <label class="l" for="nm">Dein Name</label><input class="field" id="nm" maxlength="14" autocomplete="off" value="${esc(d.name)}" ${me ? 'disabled' : ''} placeholder="z. B. Smilla">
-    <label class="l">Farbe</label><div class="pick">${COLORS.map(c => `<button data-a="color" data-v="${c}" class="${c === d.color ? 'on' : ''}" style="background:${c}" aria-label="Farbe ${c}"></button>`).join('')}</div>
-    <label class="l">Wappen</label><div class="pick">${EMBLEMS.map(c => `<button data-a="emblem" data-v="${c}" class="${c === d.emblem ? 'on' : ''}">${c}</button>`).join('')}</div>
-    <div class="stack"><button class="btn main" data-a="saveme">${me ? 'Speichern' : 'Los geht’s'}</button>${me ? '<button class="btn" data-a="go" data-v="more">Abbrechen</button>' : ''}</div></main>`;
-  },
+  ...camp.pages, ...lobby.pages, ...crew.pages,
   home() {
     const g = pref.mode, R = K.ranking(S, g), i = R.findIndex(r => r.user === me), top = R[0];
-    return `<header class="top"><h1>${GAMES[g].name}</h1><p class="lead">${GAMES[g].text}</p>${top ? `<div class="wx"><span>Highscore: ${esc(top.user)}, ${score(g, top.time)}</span></div>` : ''}</header><div class="grow"></div>
-    <section class="dock">${tabs(g, 'mode')}<button class="btn main" data-a="play">${g === 'grab' ? 'Ins Lager' : 'Spielen'}<small>${g === 'grab' && grab.S ? `Level ${grab.S.lv} · als Nächstes Tiefe ${grab.S.max + 1}` : i < 0 ? 'noch keine eigene Bestleistung' : `deine Bestleistung: ${score(g, R[i].time)} · Platz ${i + 1}`}</small></button>
+    return `<header class="top"><button class="who" data-a="go" data-v="crew" aria-label="Du spielst als ${esc(me)}. Spieler wechseln">${sail(me)}<b>${esc(me)}</b><i>▾</i></button><h1>${GAMES[g].name}</h1><p class="lead">${GAMES[g].text}</p>${top ? `<div class="wx"><span>Highscore: ${esc(top.user)}, ${score(g, top.time)}</span></div>` : ''}</header><div class="grow"></div>
+    <section class="dock">${tabs(g, 'mode')}<button class="btn main" data-a="play">${g === 'grab' ? 'Ins Lager' : 'Spielen'}<small>${g === 'grab' && grab.S ? `${grab.alts.length ? `${esc(grab.S.name || 'Held 1')} · ` : ''}Level ${grab.S.lv} · als Nächstes Tiefe ${grab.S.max + 1}` : i < 0 ? 'noch keine eigene Bestleistung' : `deine Bestleistung: ${score(g, R[i].time)} · Platz ${i + 1}`}</small></button>
     <div class="row">${g === 'grab' ? '<button class="btn" data-a="koop">🤝 Zu zweit</button>' : ''}${g === 'klinge' || g === 'grab' ? '' : '<button class="btn" data-a="random">Zufallsstrecke</button>'}<button class="btn" data-a="go" data-v="${howPage[g]}">So geht’s</button></div>${store.pending ? `<p class="sm dim">Kein Netz: ${one(store.pending, 'Eintrag wird', 'Einträge werden')} später übertragen.</p>` : ''}</section>${nav('home')}`;
   },
   scores() {
@@ -284,7 +282,6 @@ const pages = {
   },
   more() {
     return `<main class="page"><h2>Mehr</h2>${store.mode === 'local' ? '<p class="warn">Noch keine Google-Tabelle verbunden. Ergebnisse bleiben auf diesem Handy.</p>' : store.mode === 'demo' ? '<p class="warn">Das ist die Demo mit erfundener Crew. Nichts wird gespeichert.</p>' : ''}
-    <div class="list"><button class="li" data-a="ship">${sail(me)}<div><b>${esc(me)}</b><span class="dim sm">Farbe und Wappen ändern</span></div></button></div>
     <h3>Lenken bei Schiff und Auto</h3><div class="row"><button class="chip ${pref.steer === 'tilt' ? 'on' : ''}" data-a="steer" data-v="tilt">Handy kippen</button><button class="chip ${pref.steer === 'touch' ? 'on' : ''}" data-a="steer" data-v="touch">Linker Daumen</button></div>
     ${pref.steer === 'tilt' ? `<label class="l">Empfindlichkeit</label><div class="row">${[[0.7, 'ruhig'], [1, 'normal'], [1.5, 'flott']].map(([v, n]) => `<button class="chip ${pref.sens === v ? 'on' : ''}" data-a="sens" data-v="${v}">${n}</button>`).join('')}</div>` : ''}
     <div class="stack"><button class="btn" data-a="mute">Ton ${pref.mute ? 'einschalten' : 'ausschalten'}</button><button class="btn" data-a="gold">Goldene Wellen ${pref.gold ? 'ausschalten' : 'einschalten'}</button></div>
@@ -296,7 +293,7 @@ const pages = {
 const syncMute = () => { audio.mute(pref.mute); const b = $('#snd'); b.textContent = pref.mute ? '🔇' : '🔊'; b.setAttribute('aria-label', pref.mute ? 'Ton einschalten' : 'Ton ausschalten'); };
 let fresh = false; // eine neue Fassung ist geladen: beim nächsten ruhigen Moment neu starten
 function show(v, arg) {
-  if (me && (pref.mode === 'grab' || v === 'camp' || v === 'koop')) grab.open(me); if (v === 'koop') { pref.mode = 'grab'; camp.rescue(); } if (fresh && v === 'home' && !lobby.busy) return location.reload();
+  if (me && (pref.mode === 'grab' || v === 'camp' || v === 'koop' || v === 'crew')) grab.open(me); if (v === 'koop') { pref.mode = 'grab'; camp.rescue(); } if (fresh && v === 'home' && !lobby.busy) return location.reload();
   view = v; const y = ui.querySelector('.page')?.scrollTop, same = show.last === v; show.last = v;
   ui.innerHTML = pages[v](arg); hud.hidden = true;
   if (same && y) ui.querySelector('.page').scrollTop = y;
@@ -307,7 +304,7 @@ function backdrop() {
   const p = player(me), g = pref.mode, c = g === 'grab' && ['camp', 'grabpin', 'koop'].includes(view) && grab.S, key = [g, me, p.color, p.emblem, !!c].join(); if (scene?.idle && key === backKey) return; backKey = key; audio.engine(0);
   scene = null; scene = g === 'schiff' ? new Idle(WORLDS.schiff) : g === 'auto' ? new CarIdle(ctx('auto'), WORLDS.auto, SEEDS.auto) : g === 'grab' ? (c ? new Camp(ctx('grab'), grab.S) : new GrabIdle(ctx('grab'))) : new FightIdle(ctx('klinge'));
 }
-async function reload() { if (pref.mode === 'grab' && grab.S) grab.sync(); await store.sync(); refresh(); if (view === 'home' || view === 'scores') show(view); }
+async function reload() { if (grab.S && grab.user === me && (pref.mode === 'grab' || view === 'crew')) grab.sync(); await store.sync(); refresh(); if (view === 'home' || view === 'scores' || view === 'crew') show(view); }
 
 /* Erklärung: Seitenansicht mit derselben Physik wie im Rennen */
 function howAnim() {
@@ -332,8 +329,8 @@ function howAnim() {
 
 /* ---------- Aktionen ---------- */
 const act = {
-  ...camp.act, ...lobby.act,
-  go(v) { draft = null; show(v); if ((v === 'home' || v === 'scores') && store.mode === 'api') reload(); },
+  ...camp.act, ...lobby.act, ...crew.act,
+  go(v) { crew.clear(); show(v); if ((v === 'home' || v === 'scores' || v === 'crew') && store.mode === 'api') reload(); },
   mode(v) { pref.mode = board = v; savePref(); show('home'); },
   board(v) { board = v; show('scores'); },
   scores() { board = pref.mode; act.go('scores'); },
@@ -352,15 +349,8 @@ const act = {
   rspeed() { scene.speed = { 0.5: 1, 1: 2, 2: 4, 4: 0.5 }[scene.speed]; scene.ui(); },
   rcam() { scene.pl.cam = scene.pl.cam === 'chase' ? 'side' : 'chase'; },
   rfollow(v) { scene.f = scene.pl.f = +v; scene.ui(); },
+  cscore(v) { act.board(v); },
   gold() { pref.gold = !pref.gold; savePref(); show('more'); },
-  ship() { draft = null; show('hello'); },
-  color(v) { draft.name = $('#nm').value; draft.color = v; show('hello'); }, emblem(v) { draft.name = $('#nm').value; draft.emblem = v; show('hello'); },
-  saveme() {
-    const n = me || $('#nm').value.trim().replace(/\s+/g, ' ').replace(/^[=+\-@']+/, '').slice(0, 14); if (!n) return toast('Wie heißt du?');
-    const known = Object.keys(S.players).find(p => p.toLowerCase() === n.toLowerCase());
-    if (!me && known && !confirm(`${known} spielt schon mit. Bist du das?`)) return;
-    me = me || known || n; if (!DEMO) local.set(PK + 'me', me); store.add('player', me, { color: draft.color, emblem: draft.emblem }); draft = null; refresh(); show(lobby.invited ? 'koop' : 'home');
-  },
   steer(v) { pref.steer = v; savePref(); show('more'); if (v === 'tilt') input.askTilt(); }, sens(v) { pref.sens = +v; savePref(); show('more'); },
   mute() { pref.mute = !pref.mute; savePref(); audio.unlock(); syncMute(); $('#snd').blur(); if (view === 'more') show('more'); },
   demo() { location.search = '?demo'; }, undemo() { location.search = ''; },
@@ -374,7 +364,7 @@ async function boot() {
   if (params.has('koop')) { lobby.invite(params.get('koop')); const u = new URL(location.href); u.searchParams.delete('koop'); history.replaceState(null, '', u); } // Einladungslink
   if (DEMO) fillDemo(store, WORLDS, me);
   refresh(); store.onchange = () => { refresh(); if (view === 'home') show('home'); };
-  if (!me) { show('hello'); store.sync().then(refresh); } else { show(lobby.invited ? 'koop' : 'home'); reload(); }
+  if (!me) { show('hello'); store.sync().then(() => { refresh(); crew.refresh(); }); } else { show(lobby.invited ? 'koop' : 'home'); reload(); }
   let last = performance.now();
   const loop = now => { const dt = Math.min(0.1, (now - last) / 1000); last = now; try { scene?.frame(dt); } catch (e) { if (!loop.err) console.error(e); loop.err = 1; } requestAnimationFrame(loop); }; requestAnimationFrame(loop);
   addEventListener('online', () => reload());
